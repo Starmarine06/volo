@@ -1,4 +1,4 @@
-# Copies the built browser and the libraries it needs into one folder you can run it from.
+# Copies the built Volo and the libraries it needs into one folder you can run it from.
 #   .\install.ps1                     installs to %LOCALAPPDATA%\Programs\Volo and adds a desktop shortcut
 #   .\install.ps1 -To D:\somewhere -NoShortcut
 param(
@@ -8,10 +8,12 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-$exe = Join-Path $From "browser.exe"
+$exe = Join-Path $From "volo.exe"
 if (-not (Test-Path $exe)) { throw "Build first: $exe is missing." }
-if (Get-Process browser -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $To "browser.exe") }) {
-    throw "Close the browser first."
+# Close a running copy from this folder, whichever name it was built under.
+$running = Get-Process volo, browser -ErrorAction SilentlyContinue | Where-Object { $_.Path -like (Join-Path $To "*.exe") }
+if ($running) {
+    throw "Close Volo first."
 }
 
 New-Item -ItemType Directory -Force $To | Out-Null
@@ -26,9 +28,18 @@ Copy-Item (Join-Path $From "*.dll") $To -Force
 Copy-Item (Join-Path $From "gio-modules") $To -Recurse -Force
 
 if (-not $NoShortcut) {
+    $desktop = [Environment]::GetFolderPath("Desktop")
     $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "Volo.lnk"))
-    $link.TargetPath = Join-Path $To "browser.exe"
+    # The old "Browser" shortcut is removed only when it starts this install's program.
+    $old = Join-Path $desktop "Volo.lnk"
+    if (Test-Path $old) {
+        $oldTarget = $shell.CreateShortcut($old).TargetPath
+        if ($oldTarget -eq (Join-Path $To "browser.exe") -or $oldTarget -eq (Join-Path $To "volo.exe")) {
+            Remove-Item $old -Force
+        }
+    }
+    $link = $shell.CreateShortcut((Join-Path $desktop "Volo.lnk"))
+    $link.TargetPath = Join-Path $To "volo.exe"
     $link.WorkingDirectory = $To
     $link.Save()
 }

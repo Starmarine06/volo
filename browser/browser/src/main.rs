@@ -3,6 +3,7 @@
 
 mod blocker;
 mod download;
+mod extensions;
 mod frame;
 mod input;
 mod layout;
@@ -93,8 +94,36 @@ struct Shared {
     ui_frame: Cell<bool>,
     /// The start page's file. Only a top-level load of this exact file is allowed.
     home_path: RefCell<String>,
+    settings_path: RefCell<String>,
+    menu_path: RefCell<String>,
     /// Tab id to the generation of its current view. A tab with no view has no entry.
     live: RefCell<std::collections::HashMap<u64, u64>>,
+}
+
+/// The Settings tab's file in the profile folder.
+const SETTINGS_FILE: &str = "settings.html";
+/// The tools menu's file, and the size of its card in logical pixels.
+const MENU_FILE: &str = "menu.html";
+const MENU_WIDTH: f64 = 300.0;
+const MENU_HEIGHT: f64 = 440.0;
+/// The delegate id of the tools menu's view. No tab has this id.
+const MENU: u64 = u64::MAX;
+/// Commands the tools menu may send. Any other message from it is ignored.
+const MENU_COMMANDS: &[&str] = &["tool", "setting", "theme", "panel", "menu", "escape"];
+/// Commands the Settings tab may send. Anything else from it is ignored, so it cannot drive the window.
+const SETTINGS_COMMANDS: &[&str] = &[
+    "setting", "theme", "panel", "layout", "pick_wallpaper", "open_downloads", "clear_history", "clear_data",
+    "sleep_exception_add", "sleep_exception_remove",
+];
+
+/// A search template the browser will use: a built-in engine, or a web address with %s in it.
+fn valid_search_template(template: &str) -> bool {
+    if omnibox::SEARCH_ENGINES.iter().any(|(_, known)| *known == template) {
+        return true;
+    }
+    template.len() <= 300
+        && template.contains("%s")
+        && Url::parse(&template.replace("%s", "query")).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
 }
 
 fn error_title(kind: NetworkFailureKind) -> &'static str {
@@ -267,7 +296,12 @@ impl WebViewDelegate for Delegate {
         // engine would otherwise load it.
         let url = load.request.url.clone().into_url();
         // The start page itself, loaded as the top page, is ours. A frame may not load it.
-        let start_page = load.request.is_for_main_frame && url.scheme() == "file" && url.path() == *self.shared.home_path.borrow();
+        // The start page and the Settings tab are the browser's own files; every other local file is blocked here.
+        let start_page = load.request.is_for_main_frame
+            && url.scheme() == "file"
+            && (url.path() == *self.shared.home_path.borrow()
+                || url.path() == *self.shared.settings_path.borrow()
+                || url.path() == *self.shared.menu_path.borrow());
         if url.scheme() == "file" && !start_page && (is_network_file(&url) || !self.shared.file_pages.borrow().contains(&self.who)) {
             load.intercept(WebResourceResponse::new(url)).cancel();
             return;
@@ -414,6 +448,11 @@ struct Browser {
     next_id: u64,
     cursor: (f64, f64),
     over_ui: bool,
+    /// The tools menu: a small view painted over the page, with its own page (menu.html).
+    menu: Option<WebView>,
+    menu_ctx: Option<Rc<OffscreenRenderingContext>>,
+    menu_open: bool,
+    menu_over: bool,
     keys_to_ui: bool,
     ui_ready: bool,
     dirty: bool,
@@ -658,6 +697,10 @@ impl Browser {
     }
 
     fn set_panel(&mut self, name: Option<&str>) {
+        if name == Some("settings") {
+            self.open_settings();
+            return;
+        }
         self.shared.ui_frame.set(true);
         // Leaving a question unanswered cancels it.
         if name != Some("ask") {
@@ -729,7 +772,7 @@ impl Browser {
         let mut state = json!({
             "tabs": tabs,
             "activeId": self.active,
-            "url": if url == "about:blank" || self.is_home(url) { "" } else { url },
+            "url": if url == "about:blank" || self.is_home(url) || self.is_settings(url) { "" } else { url },
             "downloads": self.downloads.snapshot(),
             "theme": self.store.settings.theme,
             "fullscreen": self.fullscreen,
@@ -756,8 +799,18 @@ impl Browser {
             state["wallpaperSrc"] = json!(src);
         }
         self.run_ui(&format!("ui.state({state})"));
+        // Each open Settings tab gets the same state, with Settings as its own full-page panel.
+        let mut settings_state = state.clone();
+        settings_state["panel"] = self.settings_panel();
+        for view in self.tabs.iter().filter(|t| self.is_settings(&t.url)).filter_map(|t| t.view.as_ref()) {
+            view.evaluate_javascript(format!("window.ui && window.ui.state({settings_state})"), |_| {});
+        }
+        // The tools menu gets the same state; its page shows only the card.
+        if self.menu_open && let Some(menu) = self.menu.as_ref() {
+            menu.evaluate_javascript(format!("window.ui && window.ui.state({state})"), |_| {});
+        }
         let title = tab.map(|t| t.title.as_str()).filter(|t| !t.is_empty()).unwrap_or("New tab");
-        self.window.set_title(&format!("{title} - Browser"));
+        self.window.set_title(&format!("{title} - Volo"));
     }
 
     // ---- Commands from the toolbar page, shortcuts and menus ----
@@ -954,8 +1007,11 @@ impl Browser {
                 let full = !self.fullscreen;
                 self.set_fullscreen(full);
             }
+            "menu_toggle" => self.toggle_menu(),
             "escape" => {
-                if self.panel.is_some() {
+                if self.menu_open {
+                    self.close_menu();
+                } else if self.panel.is_some() {
                     self.set_panel(None);
                 } else if self.finding {
                     self.close_find();
@@ -1014,7 +1070,8 @@ impl Browser {
         let on = value.as_bool().unwrap_or(false);
         match key {
             "search" => {
-                if let Some(template) = value.as_str() {
+                // A built-in engine or a custom http(s) address with %s; anything else is refused.
+                if let Some(template) = value.as_str().filter(|t| valid_search_template(t)) {
                     settings.search = template.into();
                 }
             }
@@ -1054,6 +1111,10 @@ impl Browser {
         }
         self.store.save_settings();
         self.apply_frame_rate();
+        if key == "search" {
+            // Keeps the start page's engine name and switcher in step with the saved setting.
+            let _ = self.home_page();
+        }
         self.layout();
     }
 
@@ -1509,6 +1570,8 @@ impl Browser {
             "bookmarks": bookmarks,
             "asleep": asleep,
             "layout": layout::load(&self.store.dir),
+            // The search engine switcher: [name, template] pairs.
+            "engines": omnibox::SEARCH_ENGINES.iter().map(|(name, template)| json!([name, template])).collect::<Vec<_>>(),
         });
         if let Some(src) = self.wallpaper_src() {
             data["wallpaperSrc"] = json!(src);
@@ -1522,6 +1585,112 @@ impl Browser {
 
     fn is_home(&self, url: &str) -> bool {
         Url::parse(url).is_ok_and(|u| u.scheme() == "file" && u.path() == *self.shared.home_path.borrow())
+    }
+
+    /// Where the Settings tab lives: the toolbar page with a marker that tells it to show Settings full-page.
+    fn settings_page(&self) -> Url {
+        let html = include_str!("ui.html").replacen("<head>", "<head><script>window.VOLO_TAB = \"settings\";</script>", 1);
+        let path = self.store.dir.join(SETTINGS_FILE);
+        let _ = std::fs::write(&path, html);
+        Url::from_file_path(&path).unwrap_or_else(|_| blank())
+    }
+
+    fn is_settings(&self, url: &str) -> bool {
+        Url::parse(url).ok().and_then(|u| u.to_file_path().ok()).is_some_and(|p| p == self.store.dir.join(SETTINGS_FILE))
+    }
+
+    /// Selects the open Settings tab, or opens one. Settings is never a panel over another page.
+    fn open_settings(&mut self) {
+        let existing = self.tabs.iter().find(|t| self.is_settings(&t.url)).map(|t| t.id);
+        match existing {
+            Some(id) => self.select(id),
+            None => {
+                let url = self.settings_page();
+                self.open_tab(Some(url), true);
+            }
+        }
+    }
+
+    fn settings_panel(&self) -> Value {
+        json!({"name": "settings", "items": [], "settings": self.store.settings, "engines": omnibox::SEARCH_ENGINES})
+    }
+
+    /// The card's place in the window, in physical pixels: under the toolbar, at the right edge.
+    fn menu_rect(&self) -> (i32, i32, u32, u32) {
+        let window = self.window.inner_size();
+        let scale = self.scale();
+        let width = (MENU_WIDTH * scale).round() as u32;
+        let height = (MENU_HEIGHT * scale).round() as u32;
+        let (_, top) = self.page_origin();
+        let x = (window.width as i32 - width as i32 - (8.0 * scale).round() as i32).max(0);
+        let y = top as i32 + (4.0 * scale).round() as i32;
+        (x, y, width, height)
+    }
+
+    fn menu_hit(&self) -> bool {
+        if !self.menu_open {
+            return false;
+        }
+        let (x, y, width, height) = self.menu_rect();
+        let (cx, cy) = (self.cursor.0, self.cursor.1);
+        cx >= f64::from(x) && cy >= f64::from(y) && cx < f64::from(x + width as i32) && cy < f64::from(y + height as i32)
+    }
+
+    fn toggle_menu(&mut self) {
+        if self.menu_open { self.close_menu() } else { self.open_menu() }
+    }
+
+    fn open_menu(&mut self) {
+        if self.menu.is_none() {
+            let (_, _, width, height) = self.menu_rect();
+            let ctx = Rc::new(self.screen.offscreen_context(winit::dpi::PhysicalSize::new(width, height)));
+            let ui_source = include_str!("ui.html").replacen("<head>", "<head><script>window.VOLO_TAB = \"menu\";</script>", 1);
+            let path = self.store.dir.join(MENU_FILE);
+            if std::fs::write(&path, ui_source).is_err() {
+                self.notify("The menu could not be opened.".to_owned());
+                return;
+            }
+            let view = WebViewBuilder::new(&self.servo, ctx.clone())
+                .hidpi_scale_factor(Scale::new(self.window.scale_factor() as f32))
+                .url(Url::from_file_path(&path).unwrap_or_else(|_| blank()))
+                .delegate(Rc::new(Delegate { who: MENU, view_gen: 0, shared: self.shared.clone() }))
+                .build();
+            view.show();
+            self.menu = Some(view);
+            self.menu_ctx = Some(ctx);
+        }
+        self.menu_open = true;
+        self.dirty = true;
+        self.window.request_redraw();
+    }
+
+    fn close_menu(&mut self) {
+        if !self.menu_open {
+            return;
+        }
+        self.menu_open = false;
+        self.menu_over = false;
+        self.dirty = true;
+        self.window.request_redraw();
+    }
+
+    /// A message from the menu's page. Only the commands it needs are run; a tool or a panel closes it.
+    fn menu_command(&mut self, text: &str) {
+        let Ok(command) = serde_json::from_str::<Value>(text) else { return };
+        let name = command["cmd"].as_str().unwrap_or_default();
+        if name == "ready" {
+            self.dirty = true;
+        } else if name == "escape" {
+            self.close_menu();
+        } else if name == "panel" && command["name"] == "ask" {
+            // A question is never opened from the menu.
+        } else if MENU_COMMANDS.contains(&name) {
+            let closes = matches!(name, "tool" | "panel" | "menu");
+            self.command(command);
+            if closes {
+                self.close_menu();
+            }
+        }
     }
 
     /// Stores a theme from the Customise page. `null` resets it and deletes the wallpaper copy.
@@ -1617,6 +1786,13 @@ impl Browser {
     }
 
     fn handle(&mut self, who: u64, event: Event) {
+        if who == MENU {
+            // The menu page only talks through its messages; its other events are not tab events.
+            if let Event::PageCommand(text) = event {
+                self.menu_command(&text);
+            }
+            return;
+        }
         match event {
             Event::Command(command) => self.command(command),
             Event::Shot(result) => self.shot_done(result),
@@ -1627,11 +1803,37 @@ impl Browser {
                 if from_start_page && let Ok(command) = serde_json::from_str::<Value>(&text) {
                     if command["cmd"] == "panel" && command["name"] == "customise" {
                         self.command(command);
+                    } else if command["cmd"] == "search_engine" {
+                        // The switcher on the start page. Only a built-in engine or a web address
+                        // with %s in it is accepted.
+                        if let Some(template) = command["value"].as_str().filter(|t| valid_search_template(t)) {
+                            self.store.settings.search = template.to_owned();
+                            self.store.save_settings();
+                            // Rewrites the start page file, so a restored start page shows the new engine.
+                            let _ = self.home_page();
+                            self.dirty = true;
+                        }
                     } else if command["cmd"] == "layout" {
                         // The widget layout is saved only from the active start page.
                         if let Err(message) = layout::save(&self.store.dir, &command["layout"]) {
                             self.notify(message);
                         }
+                    }
+                }
+                // The Settings tab: its own page only, and only the commands it needs. "ready" asks for its state.
+                let from_settings = who == self.active && self.tab_url(who).is_some_and(|u| self.is_settings(&u));
+                if from_settings && let Ok(command) = serde_json::from_str::<Value>(&text) {
+                    let name = command["cmd"].as_str().unwrap_or_default();
+                    if name == "ready" {
+                        self.dirty = true;
+                    } else if name == "panel" && command["name"] == "ask" {
+                        // A question is never opened from the Settings tab.
+                    } else if name == "layout" {
+                        if let Err(message) = layout::save(&self.store.dir, &command["layout"]) {
+                            self.notify(message);
+                        }
+                    } else if SETTINGS_COMMANDS.contains(&name) {
+                        self.command(command);
                     }
                 }
             }
@@ -2122,6 +2324,11 @@ impl Browser {
             WindowEvent::KeyboardInput { .. } => return,
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x, position.y);
+                let was_over_menu = self.menu_over;
+                self.menu_over = self.menu_hit();
+                if was_over_menu && !self.menu_over && let Some(menu) = self.menu.as_ref() {
+                    self.input.forward(&WindowEvent::CursorLeft { device_id: winit::event::DeviceId::dummy() }, menu);
+                }
                 let over_ui = !self.over_page();
                 if over_ui != self.over_ui {
                     let left = WindowEvent::CursorLeft { device_id: winit::event::DeviceId::dummy() };
@@ -2134,6 +2341,10 @@ impl Browser {
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
                 self.last_input = Instant::now();
+                // A click outside the card closes it; the click still goes where it was aimed.
+                if self.menu_open && !self.menu_hit() {
+                    self.close_menu();
+                }
                 match button {
                     MouseButton::Back => return self.command(json!({"cmd": "back"})),
                     MouseButton::Forward => return self.command(json!({"cmd": "forward"})),
@@ -2156,6 +2367,18 @@ impl Browser {
             _ => {}
         }
         let keys = matches!(event, WindowEvent::KeyboardInput { .. });
+        // Mouse events over the card go to the menu's page, with its own top left corner as the origin.
+        if self.menu_over && !keys && let Some(menu) = self.menu.as_ref() {
+            let (x, y, _, _) = self.menu_rect();
+            match event {
+                WindowEvent::CursorMoved { device_id, position } => {
+                    let position = winit::dpi::PhysicalPosition::new(position.x - f64::from(x), position.y - f64::from(y));
+                    self.input.forward(&WindowEvent::CursorMoved { device_id, position }, menu);
+                }
+                other => self.input.forward(&other, menu),
+            }
+            return;
+        }
         let to_ui = if keys { self.keys_to_ui } else { self.over_ui };
         if to_ui {
             self.input.forward(&event, &self.ui);
@@ -2189,6 +2412,9 @@ impl Browser {
         if show_page && let Some(view) = self.view() {
             view.paint();
         }
+        if self.menu_open && let Some(menu) = self.menu.as_ref() {
+            menu.paint();
+        }
         if let Err(error) = self.screen.make_current() {
             eprintln!("cannot draw: {error:?}");
             return;
@@ -2209,6 +2435,11 @@ impl Browser {
             // The suggestion list pushes the page down rather than resizing it.
             let shift = (self.overlay * self.scale()).round() as i32;
             paint(&gl, rect(left, top as i32 + shift, size.width, size.height));
+        }
+        // The tools card is painted over the page, in its own small view.
+        if self.menu_open && let Some(ctx) = self.menu_ctx.as_ref() && let Some(paint) = ctx.render_to_parent_callback() {
+            let (x, y, width, height) = self.menu_rect();
+            paint(&gl, rect(x.max(0) as u32, y, width, height));
         }
         if let Some(path) = self.shot.take() {
             let all = DeviceIntRect::from_origin_and_size(
@@ -2377,7 +2608,7 @@ impl App {
         // Settings from an older version may hold the plain theme string; checked before use.
         store.settings.theme = theme::sanitize(&store.settings.theme);
         let attributes = Window::default_attributes()
-            .with_title("Browser")
+            .with_title("Volo")
             .with_inner_size(winit::dpi::LogicalSize::new(1200.0, 800.0))
             .with_min_inner_size(winit::dpi::LogicalSize::new(500.0, 300.0))
             .with_decorations(!store.settings.custom_window);
@@ -2468,6 +2699,12 @@ impl App {
             home_path: RefCell::new(
                 Url::from_file_path(store.dir.join("home.html")).map(|u| u.path().to_owned()).unwrap_or_default(),
             ),
+            settings_path: RefCell::new(
+                Url::from_file_path(store.dir.join(SETTINGS_FILE)).map(|u| u.path().to_owned()).unwrap_or_default(),
+            ),
+            menu_path: RefCell::new(
+                Url::from_file_path(store.dir.join(MENU_FILE)).map(|u| u.path().to_owned()).unwrap_or_default(),
+            ),
         });
         let saved_downloads = std::mem::take(&mut store.downloads);
         // Workers call this when they finish. A mutex makes the waker safe to share between threads.
@@ -2518,6 +2755,10 @@ impl App {
             next_id: 1,
             cursor: (0.0, 0.0),
             over_ui: false,
+            menu: None,
+            menu_ctx: None,
+            menu_open: false,
+            menu_over: false,
             keys_to_ui: false,
             ui_ready: false,
             dirty: true,
@@ -2567,6 +2808,8 @@ impl App {
             let url = browser.home_page();
             browser.open_tab(Some(url), true);
         }
+        // A restored start page reads home.html from disk, so write it from the current settings now.
+        let _ = browser.home_page();
         browser
     }
 
@@ -2632,11 +2875,44 @@ fn use_bundled_tls_module() {
     unsafe { std::env::set_var("GIO_EXTRA_MODULES", dir.join("gio-modules")) };
 }
 
+/// %APPDATA%\Volo. The first run after the rename copies %APPDATA%\Browser into it. The old folder
+/// is never deleted. The copy goes to a temporary folder first, so an interrupted copy is retried
+/// on the next start instead of leaving a half-filled profile.
+fn app_profile() -> PathBuf {
+    let base = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into()));
+    let volo = base.join("Volo");
+    let old = base.join("Browser");
+    if !volo.exists() && old.exists() {
+        let temp = base.join("Volo.copying");
+        let _ = std::fs::remove_dir_all(&temp);
+        match copy_tree(&old, &temp).and_then(|()| std::fs::rename(&temp, &volo)) {
+            Ok(()) => {}
+            Err(error) => {
+                eprintln!("could not copy the old profile: {error}");
+                let _ = std::fs::remove_dir_all(&temp);
+            }
+        }
+    }
+    volo
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 fn main() {
     use_bundled_tls_module();
-    let profile = std::env::var_os("BROWSER_PROFILE").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("Browser")
-    });
+    let profile = std::env::var_os("BROWSER_PROFILE").map(PathBuf::from).unwrap_or_else(app_profile);
     std::fs::create_dir_all(&profile).expect("profile folder");
     // Two copies writing one profile would lose data, so the first one locks it.
     let _lock = {
@@ -2647,7 +2923,7 @@ fn main() {
                 // The running copy opens the address in a new tab and comes to the front.
                 let address = std::env::args().nth(1).unwrap_or_default();
                 if !instance::hand_over(&profile, &address) {
-                    win::alert(0, "Browser", "The browser is already running.");
+                    win::alert(0, "Volo", "Volo is already running.");
                 }
                 return;
             }

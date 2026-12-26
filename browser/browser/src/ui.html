@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Browser controls</title>
+<html lang="en"><head><meta charset="utf-8"><title>Volo controls</title>
 <style>
   /* Scoreboard palette (docs/research.md). Graphite is the default. Amber means awake or working,
      blue-grey means asleep. Light paper is used for the "light" and "system" (light OS) themes. */
@@ -44,7 +44,8 @@
   }
   * { box-sizing:border-box; margin:0; padding:0; }
   [hidden] { display:none !important; }
-  html, body { height:100%; overflow:hidden; background:var(--bar); color:var(--text);
+  /* Transparent: the bars (#tabwrap, #main) paint their own backgrounds, so a floating card can sit over the page. */
+  html, body { height:100%; overflow:hidden; background:transparent; color:var(--text);
                font:13px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
                user-select:none; -webkit-font-smoothing:antialiased; }
   ::selection { background:var(--select); }
@@ -229,6 +230,19 @@
 
   /* Full pages: history, downloads, bookmarks, passwords, settings. */
   #panel { position:absolute; left:0; right:0; top:0; bottom:0; display:flex; background:var(--sheet); z-index:5; }
+  /* A side panel leaves the tab strip and window buttons visible; a tab click closes it. */
+  body.panel-open:not(.vertical) #panel { top:36px; }
+  body.panel-open.vertical #panel { left:220px; }
+  /* Tools menu view: only the tools card, filling the view. */
+  body.menu-tab #tabwrap, body.menu-tab #panel { display:none; }
+  body.menu-tab #main { background:transparent; }
+  body.menu-tab #main > :not(#below) { display:none; }
+  body.menu-tab #below { padding:0; flex:1 1 auto; min-height:0; display:flex; }
+  body.menu-tab #tools { margin:0; width:100%; height:100%; border-radius:0; box-shadow:none; animation:none; overflow-y:auto; }
+  /* Settings as a tab page: the browser chrome above it is the real one, so only the page shows here. */
+  body.settings-tab #tabwrap, body.settings-tab #main, body.settings-tab #rail { display:none; }
+  body.settings-tab #panel { top:0; left:0; }
+  .custom-search .row-inline { display:flex; align-items:center; justify-content:flex-end; }
   #rail { width:212px; flex:none; background:var(--chrome); padding:14px 10px; display:flex; flex-direction:column; }
   .navitem { height:34px; display:flex; align-items:center; width:100%; padding:0 10px; border-radius:var(--r);
              text-align:left; margin-bottom:2px; color:var(--text); }
@@ -342,7 +356,8 @@
   .rng .rng-knob { position:absolute; top:1px; width:16px; height:16px; margin-left:-8px; border-radius:50%; background:var(--accent);
                    box-shadow:var(--shadow-sm); left:0; }
   .rval { min-width:54px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
-  .walls-wrap { display:grid; grid-template-columns:repeat(6, minmax(0, 1fr)); gap:10px; padding:4px 0 10px; }
+  .walls-wrap { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:10px; padding:4px 0 10px; }
+  .ctl-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:flex-end; }
   .wall { position:relative; height:72px; padding:0; border-radius:var(--r-lg); border:1px solid var(--line); overflow:hidden;
           background:var(--chrome); cursor:pointer; }
   .wall[aria-pressed="true"] { outline:2px solid var(--accent); outline-offset:2px; }
@@ -384,6 +399,27 @@
   .colctl { display:flex; align-items:center; gap:8px; }
   .ghost-sm { height:30px; padding:0 12px; border-radius:var(--r-s); border:1px solid var(--line); background:var(--field-on); color:var(--text); font:inherit; font-size:12px; font-weight:600; cursor:pointer; }
   .ghost-sm:disabled { color:var(--dim); cursor:default; opacity:.6; }
+  /* Colour picker: a swatch and hex field on the row; the picker opens under it. */
+  .cfield { display:flex; align-items:center; gap:8px; }
+  .cswatch { width:30px; height:30px; border-radius:var(--r-s); border:1px solid var(--line); padding:0; cursor:pointer; flex:none; }
+  .cswatch:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  .cpick { display:flex; flex-wrap:wrap; gap:12px 14px; padding:12px; margin:2px 0 14px; border-radius:var(--r-lg); background:var(--card); box-shadow:var(--shadow-sm); }
+  .cp-area { display:flex; flex-direction:column; gap:10px; flex:1 1 220px; min-width:0; }
+  .cp-sv { position:relative; height:150px; border-radius:var(--r); cursor:crosshair; touch-action:none; }
+  .cp-sv:focus-visible, .cp-hue:focus-visible { outline:2px solid var(--focus); outline-offset:3px; }
+  .cp-knob { position:absolute; width:14px; height:14px; margin:-7px 0 0 -7px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.45); pointer-events:none; }
+  .cp-hue { position:relative; height:14px; border-radius:7px; cursor:pointer; touch-action:none;
+            background:linear-gradient(90deg, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%); }
+  .cp-hknob { position:absolute; top:-3px; width:18px; height:18px; margin-left:-9px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.45); pointer-events:none; }
+  .cp-side { display:flex; flex-direction:column; gap:10px; flex:0 1 150px; min-width:120px; }
+  .cp-prev { display:flex; gap:8px; align-items:center; }
+  .cp-now { width:44px; height:44px; border-radius:var(--r); border:1px solid var(--line); flex:none; }
+  .cp-was { width:44px; height:44px; border-radius:var(--r); border:1px solid var(--line); flex:none; }
+  .cp-cap { color:var(--dim); font-size:12px; }
+  .cp-grid { display:grid; grid-template-columns:repeat(6, 22px); gap:6px; }
+  .cp-sw { width:22px; height:22px; border-radius:6px; border:1px solid var(--line); padding:0; cursor:pointer; }
+  .cp-sw:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  .cp-sw[aria-pressed="true"] { box-shadow:0 0 0 2px var(--accent); }
 </style></head>
 <body>
 <div id="app">
@@ -437,7 +473,7 @@
   </div>
 </div>
 <div id="panel" hidden>
-  <nav id="rail" aria-label="Browser pages"></nav>
+  <nav id="rail" aria-label="Volo pages"></nav>
   <main id="page">
     <header id="phead"><h1 id="ptitle"></h1><input id="psearch" type="search" aria-label="Search this page"></header>
     <div id="pbar" hidden></div>
@@ -450,6 +486,13 @@
 // The icon paths below are constants written in this file, never built from page data.
 const $ = id => document.getElementById(id);
 const send = (cmd, data) => console.log("\u0001" + JSON.stringify(Object.assign({cmd}, data)));
+// Core writes window.VOLO_TAB = "settings" into settings.html, which opens Settings as a full tab page.
+const TAB_PAGE = window.VOLO_TAB === "settings" ? "settings" : "";
+document.body.classList.toggle("settings-tab", !!TAB_PAGE);
+if (TAB_PAGE) document.title = "Settings";
+// Core writes window.VOLO_TAB = "menu" into menu.html, a small view that holds only the tools card.
+const MENU_TAB = window.VOLO_TAB === "menu";
+document.body.classList.toggle("menu-tab", MENU_TAB);
 
 const ICONS = {
   back: '<path d="M13 8H3m4-4L3 8l4 4"/>',
@@ -604,7 +647,7 @@ function favicon(item, extraClass) {
 
 // ---- Theme: presets, derived colours, wallpapers, clock. Identical copy in ui.html and home.html. ----
 // Every text colour is computed against the surface it sits on, so any accent a user picks stays readable.
-// Colour tokens: accent and secondary are top-level; bg, surface, text, sun, horizon and ground are optional
+// Colour tokens: accent and secondary are top-level; bg, surface, text, horizon and ground are optional
 // overrides in theme.colors. An empty override means "derive it from the preset and the accent".
 const PRESETS = {
   cobalt:  {name: "Cobalt Flare", dark: "#061030", light: "#eef3ff", accent: "#ffd23f", secondary: "#5ce1ff", wall: "sunset",
@@ -616,12 +659,12 @@ const PRESETS = {
   ops:     {name: "Midnight Ops", dark: "#0b1020", light: "#eef0ff", accent: "#7c5cff", secondary: "#00d0a4", wall: "grid"},
   paper:   {name: "Paper",        dark: "#15171a", light: "#f4f1ea", accent: "#8a5a00", secondary: "#4e6f8e", wall: "plain"},
 };
-const COLOR_KEYS = ["bg", "surface", "text", "sun", "horizon", "ground"];
+const COLOR_KEYS = ["bg", "surface", "text", "horizon", "ground"];
 const DEFAULT_THEME = {
   preset: "cobalt", mode: "dark", accent: "#ffd23f", secondary: "#5ce1ff", colors: {}, panelAlpha: 100,
-  wallpaper: {kind: "builtin", id: "sunset", dim: 10, blur: 0},
+  wallpaper: {kind: "builtin", id: "sunset", dim: 10, blur: 0, fit: "fill"},
   radius: 8, density: "cosy",
-  home: {clock: true, clock24: true, search: true, topSites: true, asleep: true, bookmarks: true},
+  home: {clock24: true},
 };
 
 function hexOr(value, fallback) {
@@ -635,7 +678,7 @@ function clampNum(value, fallback, low, high) {
   return Math.min(high, Math.max(low, n));
 }
 // Fills every missing or invalid field with a default, so a partial or old object still works.
-// Sun and stripes default from the preset, so an old theme does not suddenly gain a sun.
+// Stripes default from the preset, so an old theme does not suddenly gain them. The sun is not a setting.
 function normaliseTheme(raw) {
   const r = typeof raw === "string" ? {mode: raw} : (raw && typeof raw === "object" ? raw : {});
   const d = DEFAULT_THEME;
@@ -643,11 +686,8 @@ function normaliseTheme(raw) {
   const pr = PRESETS[preset];
   const wr = r.wallpaper && typeof r.wallpaper === "object" ? r.wallpaper : {};
   const wall = {kind: wr.kind === "custom" ? "custom" : "builtin", id: wr.id, dim: clampNum(wr.dim, d.wallpaper.dim, 0, 80),
-    blur: clampNum(wr.blur, 0, 0, 12)};
+    blur: clampNum(wr.blur, 0, 0, 12), fit: ["fill", "fit", "tile"].includes(wr.fit) ? wr.fit : "fill"};
   if (!BUILTIN_WALLS[wall.id]) wall.id = pr.wall;
-  const sr = typeof wr.sun === "object" && wr.sun ? wr.sun : {};
-  wall.sun = {on: typeof sr.on === "boolean" ? sr.on : !!pr.sunOn, x: clampNum(sr.x, 84, 0, 100),
-    y: clampNum(sr.y, 24, 0, 100), size: clampNum(sr.size, 260, 60, 600)};
   const tr = typeof wr.stripes === "object" && wr.stripes ? wr.stripes : {};
   wall.stripes = {on: typeof tr.on === "boolean" ? tr.on : !!pr.stripesOn, height: clampNum(tr.height, 24, 6, 60)};
   const cr = typeof r.colors === "object" && r.colors ? r.colors : {};
@@ -702,7 +742,7 @@ function palette(t, dark) {
   const accent = t.accent, secondary = t.secondary;
   const horizon = c.horizon || p.horizon || mixHex(base, secondary, 0.3);
   const ground = c.ground || p.ground || mixHex(base, secondary, 0.42);
-  const sun = c.sun || p.sun || mixHex(accent, "#ffffff", 0.55);
+  const sun = p.sun || mixHex(accent, "#ffffff", 0.55);
   const glow = mixHex(horizon, secondary, 0.5);
   return {
     chrome: dark ? mixHex(base, "#000000", 0.28) : mixHex(base, "#000000", 0.07),
@@ -742,8 +782,14 @@ const BUILTIN_WALLS = {
   aurora:   {name: "Aurora",   img: "radial-gradient(60% 75% at 12% 15%, var(--accent-a), transparent 70%), radial-gradient(55% 70% at 92% 90%, var(--secondary-a), transparent 70%), var(--chrome)"},
   halftone: {name: "Halftone", img: "radial-gradient(var(--accent-a) 1.3px, transparent 1.8px) 0 0 / 18px 18px, radial-gradient(circle at 100% 100%, var(--accent-soft), transparent 60%), var(--chrome)"},
   stripes:  {name: "Stripes",  img: "repeating-linear-gradient(115deg, var(--chrome) 0 26px, var(--accent-faint) 26px 30px), var(--chrome)"},
-  sunset:   {name: "Sunset",   img: "linear-gradient(180deg, var(--chrome), var(--accent-a) 70%, var(--ground-thumb, var(--chrome)))"},
+  sunset:   {name: "Sunset",   img: "radial-gradient(circle at 84% 34%, var(--sun-core, #fffbd6) 0 9%, transparent 10%), linear-gradient(180deg, var(--chrome), var(--accent-a) 70%, var(--ground-thumb, var(--chrome)))"},
+  dusk:     {name: "Dusk",     img: "linear-gradient(160deg, #2a1245 0%, #c2456b 62%, #ffb36b 100%)"},
+  ocean:    {name: "Ocean",    img: "linear-gradient(180deg, #06263f 0%, #0f6c86 60%, #5fd0c2 100%)"},
+  night:    {name: "Night",    img: "linear-gradient(180deg, #05070f 0%, #14213d 100%)"},
+  ember:    {name: "Ember",    img: "linear-gradient(135deg, #1a0a06 0%, #7a2a10 60%, #ff7a2f 100%)"},
 };
+// How a custom image sits in the window: fill it, fit it inside, or tile it.
+const FIT_CSS = {fill: "center / cover no-repeat", fit: "center / contain no-repeat", tile: "0 0 / auto repeat"};
 
 // Bakes a blur into a smaller copy of a user image once, so the page never runs a live blur filter.
 function bakeWallpaper(src, blur) {
@@ -773,7 +819,7 @@ function setWallpaper(t, customSrc, root, sky) {
   root.style.setProperty("--wall-dim", t.wallpaper.dim ? alphaOf("#000000", (t.wallpaper.dim / 100).toFixed(2)) : "rgba(0, 0, 0, 0)");
   if (t.wallpaper.kind === "custom" && customSrc) {
     const key = customSrc + "|" + t.wallpaper.blur;
-    const apply = src => root.style.setProperty("--wall", 'url("' + src + '") center / cover no-repeat, var(--chrome)');
+    const apply = src => root.style.setProperty("--wall", 'url("' + src + '") ' + FIT_CSS[t.wallpaper.fit] + ', var(--chrome)');
     if (key === bakedKey && bakedSrc) return apply(bakedSrc);
     bakeWallpaper(customSrc, t.wallpaper.blur).then(src => { bakedKey = key; bakedSrc = src; apply(src); });
     return;
@@ -811,9 +857,10 @@ function applyTheme(raw, customSrc) {
   set("--sky-top", p.sky.top); set("--sky-mid", p.sky.mid); set("--sky-low", p.sky.low); set("--sky-glow", p.sky.glow);
   set("--ground", p.ground); set("--horizon", p.horizon); set("--ground-thumb", p.ground);
   set("--sun-core", p.sun); set("--sun-edge", p.sunEdge); set("--sun-glow", p.sunGlow);
-  set("--sun-x", t.wallpaper.sun.x); set("--sun-y", t.wallpaper.sun.y); set("--sun-size", t.wallpaper.sun.size + "px");
+  // The sun is part of the sunset artwork: fixed place and size, shown only with that wallpaper.
+  set("--sun-x", 84); set("--sun-y", 24); set("--sun-size", "260px");
   set("--stripe-h", t.wallpaper.stripes.height + "%");
-  root.dataset.sun = t.wallpaper.sun.on ? "on" : "off";
+  root.dataset.sun = t.wallpaper.kind === "builtin" && t.wallpaper.id === "sunset" ? "on" : "off";
   root.dataset.stripes = t.wallpaper.stripes.on ? "on" : "off";
   set("--r", t.radius + "px"); set("--r-lg", (t.radius + 4) + "px"); set("--r-s", Math.max(0, t.radius - 2) + "px");
   set("--row-h", t.density === "compact" ? "36px" : t.density === "roomy" ? "56px" : "46px");
@@ -875,7 +922,7 @@ function renderTabs() {
       "data-key": "tab" + tab.id,
       onmousedown: event => {
         if (event.button === 1) { event.preventDefault(); send("close", {id: tab.id}); }
-        else if (event.button === 0) send("select", {id: tab.id});
+        else if (event.button === 0) selectTab(tab.id);
       },
       onkeydown: event => tabKey(event, tab),
     },
@@ -909,10 +956,16 @@ function renderWindow() {
     el("button", {class: "wbtn close", title: "Close window", "aria-label": "Close window", onclick: () => send("window", {action: "close"})}, icon("close")));
 }
 
+// Selecting a tab closes a side panel first (core treats escape as closing the open panel).
+function selectTab(id) {
+  if (state.panel && state.panel.name !== "ask") send("escape");
+  send("select", {id});
+}
+
 function tabKey(event, tab) {
   if (event.key === "Enter" || event.key === " ") {
     event.preventDefault();
-    send("select", {id: tab.id});
+    selectTab(tab.id);
     return;
   }
   const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1
@@ -968,6 +1021,7 @@ function updateRing(list) {
 // ---- Floating strips: omnibox suggestions, downloads flyout, find bar ----
 
 function reserve() {
+  if (MENU_TAB) return;   // the menu view has its own size; the page below does not move
   const find = $("findbar").hidden ? 0 : $("findbar").offsetHeight;
   const below = $("below").hidden ? 0 : $("below").offsetHeight;
   send("overlay", {height: find + below});
@@ -1226,6 +1280,8 @@ const PAGE_TITLE = {tabs: "Tabs", history: "History", downloads: "Downloads", bo
 function renderPanel() {
   const panel = state.panel;
   $("panel").hidden = !panel;
+  // The ask dialog keeps covering the whole window so it stays a modal question.
+  document.body.classList.toggle("panel-open", !!panel && panel.name !== "ask" && !TAB_PAGE);
   if (!panel) { lastPanel = null; return; }
   if (panel.name !== lastPanel) {
     lastPanel = panel.name;
@@ -1362,7 +1418,7 @@ function sleepExceptions(exceptions, match) {
 }
 
 // ---- Customise (designer) page. Changes preview at once; a release or Enter sends the theme to the core. ----
-const WALL_ORDER = ["sunset", "plain", "grid", "aurora", "halftone", "stripes"];
+const WALL_ORDER = ["sunset", "plain", "dusk", "ocean", "night", "ember", "grid", "aurora", "halftone", "stripes"];
 // Unsent edits. Cleared when the core echoes the same theme back.
 let themeDraft = null;
 // The core sends wallpaperSrc only when the image changes, so the UI keeps the last one it got.
@@ -1389,11 +1445,10 @@ function setColor(key, value, commit) {
   if (value) colors[key] = value; else delete colors[key];
   changeTheme({colors}, commit);
 }
-function setSun(patch, commit) { changeTheme({wallpaper: wallpaperOf({sun: Object.assign({}, currentTheme().wallpaper.sun, patch)})}, commit); }
 function setStripes(patch, commit) { changeTheme({wallpaper: wallpaperOf({stripes: Object.assign({}, currentTheme().wallpaper.stripes, patch)})}, commit); }
 // A miniature of the new tab wallpaper, drawn from the same palette values.
 function skyPreview(t, pal) {
-  const sun = t.wallpaper.sun, st = t.wallpaper.stripes;
+  const sun = {on: t.wallpaper.kind === "builtin" && t.wallpaper.id === "sunset", x: 84, y: 24, size: 260}, st = t.wallpaper.stripes;
   const sky = "linear-gradient(180deg, " + pal.sky.top + " 0%, " + pal.sky.mid + " 30%, " + pal.sky.low + " 48%, " + pal.sky.glow + " 62%, " + pal.ground + " 70%, " + pal.ground + " 100%)";
   const base = t.wallpaper.kind === "custom" ? "var(--chrome)" : (t.wallpaper.id === "sunset" ? sky : BUILTIN_WALLS[t.wallpaper.id].img);
   const box = el("div", {class: "skypv", "aria-hidden": "true", style: "background:" + base});
@@ -1404,6 +1459,153 @@ function skyPreview(t, pal) {
   return box;
 }
 
+
+// ---- Colour picker ----
+// A saturation and brightness square, a hue slider, a hex field, preset swatches and recent colours.
+// It opens under its field. Drags preview on the page and commit when released; the hex field is typed or pasted.
+const SWATCHES = ["#ffd23f", "#5ce1ff", "#ff3ea5", "#29e3ff", "#ff6a2b", "#7cff8a", "#b68cff", "#ffffff",
+  "#e8ecf6", "#0b1e62", "#061030", "#1b3f8f"];
+let recentColours = [];
+let openPicker = null;   // the key of the field whose picker is open, or null
+function rememberColour(hex) {
+  recentColours = [hex].concat(recentColours.filter(c => c !== hex)).slice(0, 12);
+}
+function rgbToHsv(hex) {
+  const [r, g, b] = rgbOf(hex).map(v => v / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let h = 0;
+  if (d) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return {h, s: max ? d / max : 0, v: max};
+}
+function hsvToHex(h, s, v) {
+  const c = v * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = v - c;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return hexOf([(r + m) * 255, (g + m) * 255, (b + m) * 255]);
+}
+function fieldHex(text) {
+  const v = text.trim().startsWith("#") ? text.trim() : "#" + text.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : null;
+}
+// The picker for one colour. onChange(hex, live) is the same callback the hex field uses.
+function colourPicker(value, label, reflect, onChange) {
+  const start = rgbToHsv(value);
+  let h = start.h, s = start.s, v = start.v;
+  let hex = value;
+  const area = el("div", {class: "cp-sv", role: "application", tabindex: "0", "aria-label": label + ": saturation and brightness"});
+  const knob = el("i", {class: "cp-knob"});
+  area.append(knob);
+  const hue = el("div", {class: "cp-hue", role: "slider", tabindex: "0", "aria-label": label + ": hue", "aria-valuemin": "0", "aria-valuemax": "360"});
+  const hueKnob = el("i", {class: "cp-hknob"});
+  hue.append(hueKnob);
+  const now = el("span", {class: "cp-now", "aria-hidden": "true"});
+  const was = el("span", {class: "cp-was", "aria-hidden": "true", title: "Colour before this picker opened"});
+  was.style.background = value;
+  const caption = el("span", {class: "cp-cap"});
+  const paint = () => {
+    hex = hsvToHex(h, s, v);
+    area.style.background = "linear-gradient(to top, #000, rgba(0,0,0,0)), linear-gradient(to right, #fff, hsl(" + Math.round(h) + " 100% 50%))";
+    knob.style.left = (s * 100) + "%";
+    knob.style.top = ((1 - v) * 100) + "%";
+    knob.style.background = hex;
+    hue.setAttribute("aria-valuenow", String(Math.round(h)));
+    hueKnob.style.left = (h / 360 * 100) + "%";
+    hueKnob.style.background = "hsl(" + Math.round(h) + " 100% 50%)";
+    now.style.background = hex;
+    caption.textContent = hex;
+  };
+  const emit = commit => {
+    paint();
+    reflect(hex);
+    onChange(hex, !commit);
+    if (commit) rememberColour(hex);
+  };
+  const fraction = (box, event) => {
+    const r = box.getBoundingClientRect();
+    return [Math.min(1, Math.max(0, (event.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (event.clientY - r.top) / r.height))];
+  };
+  area.onmousedown = event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    area.focus();
+    const at = ev => { const [x, y] = fraction(area, ev); s = x; v = 1 - y; };
+    at(event); emit(false);
+    const move = ev => { at(ev); emit(false); };
+    const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); emit(true); };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  };
+  hue.onmousedown = event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    hue.focus();
+    const at = ev => { h = fraction(hue, ev)[0] * 360; };
+    at(event); emit(false);
+    const move = ev => { at(ev); emit(false); };
+    const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); emit(true); };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  };
+  area.onkeydown = event => {
+    const step = event.shiftKey ? 0.1 : 0.02;
+    const keys = {ArrowLeft: () => { s = Math.max(0, s - step); }, ArrowRight: () => { s = Math.min(1, s + step); },
+      ArrowUp: () => { v = Math.min(1, v + step); }, ArrowDown: () => { v = Math.max(0, v - step); }};
+    if (!(event.key in keys)) return;
+    event.preventDefault();
+    keys[event.key]();
+    emit(true);
+  };
+  hue.onkeydown = event => {
+    const keys = {ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, Home: -360, End: 360};
+    if (!(event.key in keys)) return;
+    event.preventDefault();
+    h = (h + keys[event.key] + 360) % 360;
+    emit(true);
+  };
+  const swatchButton = (c) => el("button", {class: "cp-sw", type: "button", title: c, "aria-label": "Use " + c,
+    "aria-pressed": String(c === hex), style: "background:" + c}, "");
+  const pick = c => { const t = rgbToHsv(c); h = t.h; s = t.s; v = t.v; emit(true); };
+  const swatches = el("div", {class: "cp-grid", role: "group", "aria-label": "Swatches"},
+    ...SWATCHES.map(c => { const b = swatchButton(c); b.onclick = () => pick(c); return b; }));
+  const recent = recentColours.filter(c => !SWATCHES.includes(c));
+  const recentGrid = recent.length ? el("div", {class: "cp-grid", role: "group", "aria-label": "Recent colours"},
+    ...recent.slice(0, 12).map(c => { const b = swatchButton(c); b.onclick = () => pick(c); return b; })) : null;
+  paint();
+  return el("div", {class: "cpick", role: "group", "aria-label": label + " picker"},
+    el("div", {class: "cp-area"}, area, hue),
+    el("div", {class: "cp-side"},
+      el("div", {class: "cp-prev"}, was, now),
+      caption,
+      el("div", {class: "cp-cap", text: "Swatches"}), swatches,
+      recentGrid ? el("div", {class: "cp-cap", text: "Recent"}) : null, recentGrid));
+}
+// A colour field: a swatch that opens the picker, and the hex field. Returns the row's nodes.
+function colourField(key, label, value, onChange) {
+  const input = el("input", {class: "hexin", value, maxlength: 7, spellcheck: "false", "aria-label": label});
+  const hint = el("span", {class: "hexerr", role: "status"});
+  const swatch = el("button", {class: "cswatch", type: "button", "aria-label": label + ": open colour picker",
+    "aria-expanded": String(openPicker === key), style: "background:" + value});
+  swatch.onclick = () => { openPicker = openPicker === key ? null : key; renderSheet(); };
+  input.oninput = () => {
+    const v = fieldHex(input.value);
+    if (v) { hint.textContent = ""; swatch.style.background = v; onChange(v, true); }
+  };
+  input.onchange = () => {
+    const v = fieldHex(input.value);
+    if (v) { hint.textContent = ""; rememberColour(v); onChange(v, false); }
+    else { hint.textContent = "Use six hex digits, for example #f2c14e"; input.value = value; }
+  };
+  const control = el("div", {class: "cfield"}, swatch, input, hint);
+  const picker = openPicker === key
+    ? colourPicker(value, label, hex => { input.value = hex; swatch.style.background = hex; }, onChange)
+    : null;
+  return {control, picker};
+}
 
 function customiseContent() {
   const t = currentTheme();
@@ -1464,26 +1666,13 @@ function customiseContent() {
     place();
     return box;
   };
-  const hexField = (label, value, onchange) => {
-    const input = el("input", {class: "hexin", value, maxlength: 7, spellcheck: "false", "aria-label": label});
-    const hint = el("span", {class: "hexerr", role: "status"});
-    input.onchange = () => {
-      const v = input.value.trim().startsWith("#") ? input.value.trim() : "#" + input.value.trim();
-      if (/^#[0-9a-fA-F]{6}$/.test(v)) { hint.textContent = ""; onchange(v.toLowerCase(), true); }
-      else { hint.textContent = "Use six hex digits, for example #f2c14e"; input.value = value; }
-    };
-    input.oninput = () => { if (/^#?[0-9a-fA-F]{6}$/.test(input.value.trim())) {
-      const v = input.value.trim().startsWith("#") ? input.value.trim() : "#" + input.value.trim();
-      onchange(v.toLowerCase(), false);
-    } };
-    return el("div", {class: "hexwrap"}, input, hint);
-  };
   // Colour tokens: a hex field, and Auto to drop the override. The field shows the colour in use.
-  const colorRow = (key, label, hint, value) => row(label, hint,
-    el("div", {class: "colctl"},
-      hexField(label, value, (v, live) => setColor(key, v, !live)),
+  const colorRow = (key, label, hint, value) => {
+    const f = colourField(key, label, value, (v, live) => setColor(key, v, !live));
+    return [row(label, hint, el("div", {class: "colctl"}, f.control,
       el("button", {class: "ghost-sm", type: "button", disabled: !(currentTheme().colors || {})[key],
-        onclick: () => { setColor(key, null, true); renderSheet(); }}, "Auto")));
+        onclick: () => { setColor(key, null, true); renderSheet(); }}, "Auto"))), f.picker];
+  };
   const toggle = (label, on, onpick) => el("button", {class: "switch", role: "switch", "aria-checked": String(!!on),
     "aria-label": label, onclick: () => onpick(!on)}, el("span", {class: "knob"}));
 
@@ -1502,8 +1691,7 @@ function customiseContent() {
       "aria-pressed": String(t.preset === key), title: p.name, "aria-label": p.name,
       onclick: () => { const w = currentTheme().wallpaper;
         changeTheme({preset: key, accent: p.accent, secondary: p.secondary, colors: {},
-          wallpaper: wallpaperOf({kind: "builtin", id: p.wall, sun: Object.assign({}, w.sun, {on: !!p.sunOn}),
-            stripes: Object.assign({}, w.stripes, {on: !!p.stripesOn})})}, true); renderSheet(); },
+          wallpaper: wallpaperOf({kind: "builtin", id: p.wall, stripes: Object.assign({}, w.stripes, {on: !!p.stripesOn})})}, true); renderSheet(); },
       style: "--sw-a:" + (dark ? p.dark : p.light) + ";--sw-b:" + p.accent + ";--sw-c:" + p.secondary},
       el("span", {class: "sw"}), el("span", {class: "plab", text: p.name}))));
 
@@ -1523,32 +1711,29 @@ function customiseContent() {
 
   return [
     preview,
-    group("Look", "A preset sets the accent, secondary colour, wallpaper and sun. It also clears the colour overrides below.",
+    group("Look", "A preset sets the accent, secondary colour and wallpaper. It also clears the colour overrides below.",
       presetGrid,
       row("Mode", "Graphite is dark, Light paper is light, or follow Windows",
         seg("Mode", [["Dark", "dark"], ["Light", "light"], ["Windows", "system"]], t.mode,
           v => { changeTheme({mode: v}, true); renderSheet(); })),
-      row("Accent colour", "Buttons, the active tab and focus rings. Text on it is picked for contrast (" + contrast.toFixed(1) + ":1)",
-        hexField("Accent colour", t.accent, (v, live) => changeTheme({accent: v}, !live))),
-      row("Secondary colour", "Asleep tabs and quiet highlights",
-        hexField("Secondary colour", t.secondary, (v, live) => changeTheme({secondary: v}, !live)))),
+      ...(() => { const f = colourField("accent", "Accent colour", t.accent, (v, live) => changeTheme({accent: v}, !live));
+        return [row("Accent colour", "Buttons, the active tab and focus rings. Text on it is picked for contrast (" + contrast.toFixed(1) + ":1)", f.control), f.picker]; })(),
+      ...(() => { const f = colourField("secondary", "Secondary colour", t.secondary, (v, live) => changeTheme({secondary: v}, !live));
+        return [row("Secondary colour", "Asleep tabs and quiet highlights", f.control), f.picker]; })()),
     group("Colours", "Each one is derived from the preset and the accent until you set it. Auto goes back to the derived colour.",
-      colorRow("bg", "Background", "The dark or light base under the sky and the chrome", pal.bar),
-      colorRow("surface", "Surface", "Panels, tiles and the search box", pal.card),
-      colorRow("text", "Text", "Contrast on the surface: " + contrastOf(pal.text, pal.card).toFixed(1) + ":1", pal.text),
-      colorRow("sun", "Sun", "The sun in the wallpaper", pal.sun),
-      colorRow("horizon", "Horizon stripes", "The stripes across the bottom of the wallpaper", pal.horizon),
-      colorRow("ground", "Ground", "The band the stripes sit on", pal.ground)),
-    group("Wallpaper", "Shows behind the sidebar and the new tab page. The sun and stripes are part of the wallpaper: they sit behind everything.",
+      ...colorRow("bg", "Background", "The dark or light base under the sky and the chrome", pal.bar),
+      ...colorRow("surface", "Surface", "Panels, tiles and the search box", pal.card),
+      ...colorRow("text", "Text", "Contrast on the surface: " + contrastOf(pal.text, pal.card).toFixed(1) + ":1", pal.text),
+      ...colorRow("horizon", "Horizon stripes", "The stripes across the bottom of the wallpaper", pal.horizon),
+      ...colorRow("ground", "Ground", "The band the stripes sit on", pal.ground)),
+    group("Wallpaper", "Shows behind the sidebar and the new tab page. Pick a built-in wallpaper or use your own image.",
+      el("div", {class: "walls-wrap", role: "group", "aria-label": "Wallpapers"}, ...wallThumbs, ownThumb),
       skyBox,
-      row("Sun", "A sun in the wallpaper. Off for no sun",
-        toggle("Show sun", t.wallpaper.sun.on, v => { setSun({on: v}, true); renderSheet(); })),
-      row("Sun position", "Across and down the page, in percent",
-        slider("Sun across", 0, 100, 1, t.wallpaper.sun.x, "%", v => setSun({x: v}, false), v => setSun({x: v}, true))),
-      row("Sun height", null,
-        slider("Sun down", 0, 100, 1, t.wallpaper.sun.y, "%", v => setSun({y: v}, false), v => setSun({y: v}, true))),
-      row("Sun size", "Diameter on a 1500 px wide window",
-        slider("Sun size", 60, 600, 10, t.wallpaper.sun.size, " px", v => setSun({size: v}, false), v => setSun({size: v}, true))),
+      row("Your image", custom ? "Fill, fit or tile it. Dim and blur below apply to it too" : "Choose a PNG, JPEG or WebP image up to 8 MB",
+        el("div", {class: "ctl-row"},
+          el("button", {class: "ghost-sm", type: "button", onclick: () => send("pick_wallpaper")}, custom ? "Change image" : "Choose image"),
+          seg("Image fit", [["Fill", "fill"], ["Fit", "fit"], ["Tile", "tile"]], t.wallpaper.fit,
+            v => changeTheme({wallpaper: wallpaperOf({fit: v})}, true)))),
       row("Stripes", "Horizon stripes across the bottom",
         toggle("Show stripes", t.wallpaper.stripes.on, v => { setStripes({on: v}, true); renderSheet(); })),
       row("Stripe band", "How much of the bottom they cover",
@@ -1557,9 +1742,14 @@ function customiseContent() {
         slider("Wallpaper dim", 0, 80, 1, t.wallpaper.dim, "%",
           v => changeTheme({wallpaper: wallpaperOf({dim: v})}, false),
           v => changeTheme({wallpaper: wallpaperOf({dim: v})}, true))),
-      row("Blur", "Softens a photo once when you set it. No live blur runs",
+      row("Blur", "Softens your image once when you set it. No live blur runs",
         slider("Wallpaper blur", 0, 12, 1, t.wallpaper.blur, "",
-          () => {}, v => changeTheme({wallpaper: wallpaperOf({blur: v})}, true)))),
+          () => {}, v => changeTheme({wallpaper: wallpaperOf({blur: v})}, true))),
+      row("Reset wallpaper", "Back to the Cobalt sunset, with its stripes, dim and no blur",
+        el("button", {class: "ghost-sm", type: "button", onclick: () => {
+          changeTheme({wallpaper: {kind: "builtin", id: "sunset", dim: 10, blur: 0, fit: "fill", stripes: {on: true, height: 24}}}, true);
+          renderSheet();
+        }}, "Reset wallpaper"))),
     group("Layout", null,
       row("Tabs", "Along the top, or in a sidebar on the left",
         seg("Tab layout", [["Top", false], ["Side", true]], !!state.vertical,
@@ -1570,23 +1760,15 @@ function customiseContent() {
       row("Density", "Row height in tab and list views",
         seg("Density", [["Compact", "compact"], ["Cosy", "cosy"], ["Roomy", "roomy"]], t.density,
           v => { changeTheme({density: v}, true); renderSheet(); }))),
-    group("New tab page", "Drag the widgets on the page with Edit layout. Free placement or a snap grid.",
+    group("New tab page", "Widgets are added, removed and moved on the page with Edit layout. Free placement or a snap grid.",
       row("Panel opacity", "Lower it to let the wallpaper show through panels",
         slider("Panel opacity", 50, 100, 1, t.panelAlpha, "%", v => changeTheme({panelAlpha: v}, false), v => changeTheme({panelAlpha: v}, true))),
-      row("Search box", "The address and search field",
-        toggle("Show search box", t.home.search, v => { changeTheme({home: Object.assign({}, currentTheme().home, {search: v})}, true); renderSheet(); })),
-      row("Layout", "Widget positions. Reset puts every widget back where it started",
+      row("Widgets", "Add or remove a widget, and drag it into place, with Edit layout on the page",
+        el("button", {class: "ghost-sm", type: "button", onclick: () => send("panel", {name: "customise"})}, "Edit layout on the page")),
+      row("Layout", "Widget positions. Reset puts the default widgets back where they started",
         el("button", {class: "ghost-sm", type: "button", onclick: () => send("layout", {layout: null})}, "Reset layout")),
-      row("Clock", "Shows the time and date above the search box",
-        toggle("Show clock", t.home.clock, v => { changeTheme({home: Object.assign({}, currentTheme().home, {clock: v})}, true); renderSheet(); })),
       row("24-hour clock", null,
-        toggle("24-hour clock", t.home.clock24, v => { changeTheme({home: Object.assign({}, currentTheme().home, {clock24: v})}, true); renderSheet(); })),
-      row("Top sites", "Your most visited sites as large tiles",
-        toggle("Show top sites", t.home.topSites, v => { changeTheme({home: Object.assign({}, currentTheme().home, {topSites: v})}, true); renderSheet(); })),
-      row("Asleep tabs", "Tabs unloaded to save memory",
-        toggle("Show asleep tabs", t.home.asleep, v => { changeTheme({home: Object.assign({}, currentTheme().home, {asleep: v})}, true); renderSheet(); })),
-      row("Bookmarks", "Your saved bookmarks",
-        toggle("Show bookmarks", t.home.bookmarks, v => { changeTheme({home: Object.assign({}, currentTheme().home, {bookmarks: v})}, true); renderSheet(); }))),
+        toggle("24-hour clock", t.home.clock24, v => { changeTheme({home: Object.assign({}, currentTheme().home, {clock24: v})}, true); renderSheet(); }))),
     el("div", {class: "reset-row"},
       el("button", {class: "btn", type: "button", onclick: () => {
         themeDraft = null;
@@ -1609,9 +1791,33 @@ function settingsContent(panel, match, nothing) {
     "aria-label": label, "data-key": key,
     onchange: event => send("setting", {key, value: numeric ? Number(event.target.value) : event.target.value}),
   }, ...options.map(([text, value]) => el("option", {value: String(value), text, selected: String(value) === String(current)})));
+  // A custom address uses the same validated "search" setting as the engine list. Core ignores a template
+  // without %s or a non-http(s) address, so the page checks the same rule first and says why it refused.
+  const validSearch = text => {
+    if (!text || text.length > 300 || !text.includes("%s")) return false;
+    try { const u = new URL(text.replace("%s", "query")); return u.protocol === "http:" || u.protocol === "https:"; }
+    catch (error) { return false; }
+  };
+  const customSearch = current => {
+    const note = el("div", {class: "hint", role: "alert"});
+    const input = el("input", {class: "text", "aria-label": "Custom search address", placeholder: "https://example.com/search?q=%s",
+      value: current, autocomplete: "off", spellcheck: "false", style: "width:240px; margin-right:8px"});
+    const use = () => {
+      const text = input.value.trim();
+      if (!validSearch(text)) { note.textContent = "Use a web address (http or https) with %s where the search words go."; return; }
+      note.textContent = "";
+      send("setting", {key: "search", value: text});
+    };
+    input.onkeydown = event => { if (event.key === "Enter") { event.preventDefault(); use(); } };
+    return el("div", {class: "custom-search"}, el("div", {class: "row-inline"}, input,
+      el("button", {class: "btn", type: "button", onclick: use}, "Use address")), note);
+  };
+  const knownEngine = (panel.engines || []).some(([, value]) => value === s.search);
   const sections = [
     ["Search", [
       ["Search engine", "Used when what you type isn't an address", choose("search", s.search, "Search engine", panel.engines || [])],
+      ["Custom search address", "Used instead of the engine above. Include %s where the search words go",
+        customSearch(knownEngine ? "" : (s.search || ""))],
     ]],
     ["Tabs", [
       ["Vertical tabs", "Show tabs in a list down the left side", toggle("vertical_tabs", s.vertical_tabs, "Vertical tabs")],
@@ -1683,6 +1889,8 @@ function askCard(panel) {
 
 window.ui = {
   state(next) {
+    // In the settings tab the page is always Settings, even before the core sends its panel.
+    if (TAB_PAGE && (!next.panel || next.panel.name !== "settings")) next = Object.assign({}, next, {panel: {name: "settings"}});
     const previous = state;
     const panelChanged = JSON.stringify(next.panel) !== JSON.stringify(previous.panel);
     state = next;
@@ -1703,6 +1911,7 @@ window.ui = {
     handleDownloads(next.downloads || []);
     renderFlyout();
     renderRec();
+    if (MENU_TAB && mode !== "tools") openTools();
     if (mode === "tools") renderTools();
     const live = next.panel && (next.panel.name === "downloads" || next.panel.name === "tabs");
     // The Customise page shows the tab layout and the theme, so either changing outside it redraws it.
@@ -1742,7 +1951,8 @@ $("forward").onclick = () => send("forward");
 $("reload").onclick = () => send(state.loading ? "stop" : "reload");
 $("home").onclick = () => send("home");
 $("star").onclick = () => send("bookmark");
-$("menu").onclick = () => { if (mode === "tools") setMode(null); else openTools(); };
+// The three-dots button asks core to show or hide the tools menu view.
+$("menu").onclick = () => send("menu_toggle");
 $("recstop").onclick = () => send("tool", {name: "record_stop"});
 $("downloads").onclick = () => {
   if (mode === "flyout") setMode(null);
@@ -1829,12 +2039,16 @@ $("psearch").oninput = () => { panelQuery = $("psearch").value.trim().toLowerCas
 
 document.addEventListener("keydown", event => {
   if (event.key !== "Escape" || event.defaultPrevented) return;
+  if (MENU_TAB) { event.preventDefault(); send("escape"); return; }
   if (mode === "flyout" || mode === "tools") { setMode(null); event.preventDefault(); return; }
-  if (state.panel && state.panel.name !== "ask") { event.preventDefault(); send("escape"); }
+  if (state.panel && state.panel.name !== "ask" && !TAB_PAGE) { event.preventDefault(); send("escape"); }
 });
 window.addEventListener("resize", () => { if (mode === "omni") positionOmni(); });
 // Clicks on the page go to the page, not here, so losing focus is what closes the tools card.
-window.addEventListener("blur", () => { if (mode === "tools") setMode(null); });
+window.addEventListener("blur", () => {
+  if (MENU_TAB) { send("escape"); return; }   // the menu view closes when it loses focus
+  if (mode === "tools") setMode(null);
+});
 
 document.addEventListener("visibilitychange", () => document.body.classList.toggle("paused", document.hidden));
 

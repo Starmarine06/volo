@@ -109,26 +109,27 @@ pub fn register_default_browser() -> std::io::Result<()> {
     let exe = exe.display().to_string();
     let command = format!("\"{exe}\" \"%1\"");
     let icon = format!("\"{exe}\",0");
-    let client = "HKCU\\Software\\Clients\\StartMenuInternet\\Browser";
+    // Names are Volo's. The keys the old Browser build wrote are left in place.
+    let client = "HKCU\\Software\\Clients\\StartMenuInternet\\Volo";
     let capabilities = format!("{client}\\Capabilities");
     let entries: Vec<(String, Option<&str>, String)> = vec![
-        ("HKCU\\Software\\Classes\\BrowserURL".into(), None, "Browser URL".into()),
-        ("HKCU\\Software\\Classes\\BrowserURL".into(), Some("URL Protocol"), String::new()),
-        ("HKCU\\Software\\Classes\\BrowserURL\\DefaultIcon".into(), None, icon.clone()),
-        ("HKCU\\Software\\Classes\\BrowserURL\\shell\\open\\command".into(), None, command.clone()),
-        ("HKCU\\Software\\Classes\\BrowserHTML".into(), None, "Browser HTML document".into()),
-        ("HKCU\\Software\\Classes\\BrowserHTML\\DefaultIcon".into(), None, icon.clone()),
-        ("HKCU\\Software\\Classes\\BrowserHTML\\shell\\open\\command".into(), None, command.clone()),
-        (client.into(), None, "Browser".into()),
+        ("HKCU\\Software\\Classes\\VoloURL".into(), None, "Volo URL".into()),
+        ("HKCU\\Software\\Classes\\VoloURL".into(), Some("URL Protocol"), String::new()),
+        ("HKCU\\Software\\Classes\\VoloURL\\DefaultIcon".into(), None, icon.clone()),
+        ("HKCU\\Software\\Classes\\VoloURL\\shell\\open\\command".into(), None, command.clone()),
+        ("HKCU\\Software\\Classes\\VoloHTML".into(), None, "Volo HTML document".into()),
+        ("HKCU\\Software\\Classes\\VoloHTML\\DefaultIcon".into(), None, icon.clone()),
+        ("HKCU\\Software\\Classes\\VoloHTML\\shell\\open\\command".into(), None, command.clone()),
+        (client.into(), None, "Volo".into()),
         (format!("{client}\\DefaultIcon"), None, icon),
         (format!("{client}\\shell\\open\\command"), None, exe),
-        (capabilities.clone(), Some("ApplicationName"), "Browser".into()),
-        (capabilities.clone(), Some("ApplicationDescription"), "Browser for the web".into()),
-        (format!("{capabilities}\\URLAssociations"), Some("http"), "BrowserURL".into()),
-        (format!("{capabilities}\\URLAssociations"), Some("https"), "BrowserURL".into()),
-        (format!("{capabilities}\\FileAssociations"), Some(".htm"), "BrowserHTML".into()),
-        (format!("{capabilities}\\FileAssociations"), Some(".html"), "BrowserHTML".into()),
-        ("HKCU\\Software\\RegisteredApplications".into(), Some("Browser"), format!("{}", capabilities.trim_start_matches("HKCU\\"))),
+        (capabilities.clone(), Some("ApplicationName"), "Volo".into()),
+        (capabilities.clone(), Some("ApplicationDescription"), "Volo for the web".into()),
+        (format!("{capabilities}\\URLAssociations"), Some("http"), "VoloURL".into()),
+        (format!("{capabilities}\\URLAssociations"), Some("https"), "VoloURL".into()),
+        (format!("{capabilities}\\FileAssociations"), Some(".htm"), "VoloHTML".into()),
+        (format!("{capabilities}\\FileAssociations"), Some(".html"), "VoloHTML".into()),
+        ("HKCU\\Software\\RegisteredApplications".into(), Some("Volo"), format!("{}", capabilities.trim_start_matches("HKCU\\"))),
     ];
     for (key, name, value) in &entries {
         let mut reg = Command::new("reg.exe");

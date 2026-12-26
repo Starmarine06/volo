@@ -71,20 +71,10 @@
   h2 { font-family:Bahnschrift, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-size:13px; font-weight:600; color:var(--text);
        margin:0 0 12px 4px; letter-spacing:.02em; text-wrap:balance; text-shadow:0 1px 8px rgba(0,0,0,.25); }
   .count { font-variant-numeric:tabular-nums; color:var(--sleep); }
-  .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:14px; }
-  .tile { display:flex; flex-direction:column; align-items:center; text-align:center; padding:22px 12px 18px; border-radius:var(--r-lg);
-          background:var(--panel); color:var(--text); text-decoration:none; min-width:0; box-shadow:var(--shadow-sm);
-          transition-property:background-color, transform; transition-duration:120ms; transition-timing-function:ease-out; }
-  .tile:hover { background:var(--raised); }
-  .tile:active { transform:scale(.97); }
   .mark { flex:none; width:56px; height:56px; border-radius:var(--r); display:flex; align-items:center; justify-content:center;
           background:var(--tile); color:var(--accent-text); font-family:Bahnschrift, "Segoe UI", system-ui, sans-serif; font-size:24px; font-weight:700; margin-bottom:12px; }
   .item .mark { width:26px; height:26px; border-radius:var(--r-s); font-size:12px; margin-right:12px; margin-bottom:0; }
-  .tile .label { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:600; }
-  .tile .host { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--dim); font-size:12px; margin-top:2px; }
-  /* Tiles and chips sit on the panel, not on a card of their own: same-colour cards inside a panel disappear. */
-  .panel .tile { background:transparent; box-shadow:none; }
-  .panel .tile:hover { background:var(--hover); }
+  /* Chips sit on the panel, not on a card of their own: same-colour cards inside a panel disappear. */
   .panel .chip { background:var(--raised); }
   .panel .chip:hover { background:var(--press); }
   .empty { display:flex; align-items:center; gap:14px; padding:18px 20px; border-radius:var(--r-lg); border:1px dashed var(--line);
@@ -114,9 +104,7 @@
   details[open] summary::before { content:"- "; }
   details summary:focus-visible { outline:2px solid var(--focus); outline-offset:3px; border-radius:4px; }
 
-  [data-density="compact"] .tile { padding:14px 10px 12px; }
   [data-density="compact"] .mark { width:44px; height:44px; font-size:19px; margin-bottom:8px; }
-  [data-density="roomy"] .tile { padding:28px 14px 24px; }
   [data-density="roomy"] .mark { width:64px; height:64px; font-size:28px; margin-bottom:14px; }
 
   /* Edit layout. Widgets show a dashed frame, can be dragged by their body, resized from the corner, and moved with the keyboard. */
@@ -136,7 +124,47 @@
   .grip { display:none; position:absolute; right:3px; bottom:3px; width:16px; height:16px; cursor:nwse-resize; border-radius:0 0 6px 0;
           border-right:2px solid var(--accent); border-bottom:2px solid var(--accent); }
   body.editing .grip { display:block; pointer-events:auto; }
-  @media (prefers-reduced-motion: reduce) { .tile, .chip, .item { transition:none; } .tile:active { transform:none; } }
+  /* Remove button on each widget: shown in edit mode only, and the only widget control that takes a click there. */
+  .wx { display:none; position:absolute; top:8px; right:8px; z-index:2; width:24px; height:24px; border-radius:50%; padding:0;
+        align-items:center; justify-content:center; border:1px solid var(--line); background:var(--card); color:var(--text);
+        font:inherit; font-size:16px; line-height:1; cursor:pointer; }
+  body.editing .w > .wx { display:flex; pointer-events:auto; }
+  .wx:focus-visible, .x-del:focus-visible, .qform input:focus-visible, .tm-row input:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  .tray { position:fixed; left:18px; top:62px; z-index:5; width:300px; padding:8px; border-radius:var(--r-lg); background:var(--card); box-shadow:var(--shadow); display:flex; flex-direction:column; gap:4px; }
+  .tray[hidden] { display:none; }
+  .tray-item { display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding:9px 10px; border-radius:var(--r); border:0; background:transparent; color:var(--text); font:inherit; text-align:left; cursor:pointer; }
+  .tray-item:hover { background:var(--hover); }
+  .tray-item span { color:var(--dim); font-size:12px; }
+  .tray-none { margin:8px 10px; color:var(--dim); }
+  .qlist { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:2px; }
+  .qlist li { display:flex; align-items:center; gap:8px; min-width:0; }
+  .qlist li > a, .qlist li > span:first-child { flex:1 1 auto; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--text); text-decoration:none; padding:6px 4px; border-radius:var(--r-s); }
+  .qlist li > a:hover { background:var(--hover); }
+  .qlist li.done span { text-decoration:line-through; color:var(--dim); }
+  .qlist input[type=checkbox] { width:16px; height:16px; margin:0; flex:none; accent-color:var(--accent); }
+  .x-del { flex:none; width:22px; height:22px; border-radius:50%; border:0; background:transparent; color:var(--dim); font:inherit; font-size:15px; line-height:1; cursor:pointer; }
+  .x-del:hover { background:var(--hover); color:var(--text); }
+  .qform { display:flex; gap:6px; margin:10px 0 4px; }
+  .qform input, .tm-row input, #notes-text { min-width:0; height:30px; padding:0 8px; border-radius:var(--r-s); border:1px solid var(--line); background:var(--field); color:var(--text); font:inherit; font-size:13px; }
+  .qform input:first-child { flex:0 1 30%; }
+  .qform input:nth-child(2) { flex:1 1 auto; }
+  #notes-text { display:block; width:100%; height:calc(100% - 40px); min-height:60px; padding:8px; resize:none; box-sizing:border-box; line-height:1.45; }
+  .cal-head { display:flex; align-items:center; gap:8px; }
+  .cal-head h2 { flex:1; text-align:center; margin:0; }
+  .cal-head .ghost { width:32px; padding:0; justify-content:center; }
+  .cal-grid { display:grid; grid-template-columns:repeat(7, 1fr); gap:3px; margin-top:8px; text-align:center; }
+  .cal-dow { color:var(--dim); font-size:11px; padding:2px 0; }
+  .cal-day { height:26px; line-height:26px; border-radius:var(--r-s); font-size:12px; color:var(--text); font-variant-numeric:tabular-nums; }
+  .cal-day.today { background:var(--accent); color:var(--on-accent); font-weight:700; }
+  .cal-day.blank { visibility:hidden; }
+  .tm-read { font-size:34px; font-weight:600; margin:10px 0 6px; font-variant-numeric:tabular-nums; color:var(--text); }
+  .tm-row { display:flex; align-items:center; gap:6px; }
+  .tm-min { width:64px; }
+  #engine-pick { flex:none; height:30px; margin-right:8px; border-radius:var(--r-s); border:1px solid var(--line); background:var(--field); color:var(--text); font:inherit; font-size:12px; padding:0 6px; }
+  .panel .seg { display:inline-flex; padding:3px; border-radius:16px; background:var(--field); }
+  .panel .seg button { height:26px; padding:0 12px; border-radius:13px; border:0; background:transparent; color:var(--dim); font:inherit; font-size:12px; font-weight:600; cursor:pointer; }
+  .panel .seg button[aria-pressed="true"] { background:var(--raised); color:var(--text); }
+  @media (prefers-reduced-motion: reduce) { .chip, .item { transition:none; } }
 </style></head>
 <body>
 <div id="wall" aria-hidden="true"><i id="wall-sun"></i><i id="wall-stripes"></i></div>
@@ -155,10 +183,12 @@
     <button type="button" id="mode-free" aria-pressed="false">Free</button>
     <button type="button" id="mode-grid" aria-pressed="false">Snap grid</button>
   </div>
+  <button class="ghost" id="add-widget" type="button" aria-expanded="false" aria-controls="tray">Add widget</button>
   <button class="ghost" id="reset-layout" type="button">Reset layout</button>
   <button class="ghost" id="done-edit" type="button">Done</button>
   <span id="edit-status" role="status" aria-live="polite"></span>
 </div>
+<div id="tray" class="tray" role="group" aria-label="Widgets you can add" hidden></div>
 <main id="stage">
   <section class="w" data-w="clock" id="clock" hidden aria-live="off">
     <div class="clock"><div class="time" id="time"></div><div class="date" id="date"></div></div>
@@ -168,6 +198,7 @@
     <form id="form" class="search" role="search" autocomplete="off">
       <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.3"/><path d="M10.3 10.3 13.5 13.5"/></svg>
       <input id="q" type="text" placeholder="Search or enter address" aria-label="Search or enter address" spellcheck="false" autofocus>
+      <select id="engine-pick" aria-label="Search engine" hidden></select>
     </form>
     <p class="engine" id="engine"></p>
     <i class="grip" aria-hidden="true"></i>
@@ -176,13 +207,6 @@
     <div class="panel">
       <h2><span class="count" id="asleep-count"></span> asleep. Open one to wake it.</h2>
       <div class="asleep" id="asleep"></div>
-    </div>
-    <i class="grip" aria-hidden="true"></i>
-  </section>
-  <section class="w" data-w="topSites" id="top-section" hidden>
-    <div class="panel">
-      <h2>Top sites</h2>
-      <div class="tiles" id="top"></div>
     </div>
     <i class="grip" aria-hidden="true"></i>
   </section>
@@ -195,6 +219,99 @@
     </div>
     <i class="grip" aria-hidden="true"></i>
   </section>
+  <section class="w" data-w="links" id="links-section" hidden>
+    <div class="panel">
+      <h2>Quick links</h2>
+      <ul class="qlist" id="qlinks"></ul>
+      <p class="none" id="qlinks-none">No quick links yet. Add one below.</p>
+      <form id="qlink-form" class="qform" autocomplete="off">
+        <input id="qlink-title" type="text" placeholder="Name" aria-label="Link name" maxlength="80">
+        <input id="qlink-url" type="text" placeholder="Address" aria-label="Link address" maxlength="2000" spellcheck="false">
+        <button class="ghost" type="submit">Add</button>
+      </form>
+      <p class="none" id="qlink-status" role="status"></p>
+    </div>
+    <i class="grip" aria-hidden="true"></i>
+  </section>
+  <section class="w" data-w="notes" id="notes-section" hidden>
+    <div class="panel">
+      <h2>Notes</h2>
+      <textarea id="notes-text" aria-label="Notes" placeholder="Write a note. It is saved with the layout." spellcheck="true"></textarea>
+    </div>
+    <i class="grip" aria-hidden="true"></i>
+  </section>
+  <section class="w" data-w="todo" id="todo-section" hidden>
+    <div class="panel">
+      <h2>To do</h2>
+      <form id="todo-form" class="qform" autocomplete="off">
+        <input id="todo-new" type="text" placeholder="Add a task" aria-label="New task" maxlength="200">
+        <button class="ghost" type="submit">Add</button>
+      </form>
+      <ul class="qlist" id="todo-list"></ul>
+    </div>
+    <i class="grip" aria-hidden="true"></i>
+  </section>
+  <section class="w" data-w="calendar" id="calendar-section" hidden>
+    <div class="panel">
+      <div class="cal-head">
+        <button class="ghost" id="cal-prev" type="button" aria-label="Previous month">&#8249;</button>
+        <h2 id="cal-title"></h2>
+        <button class="ghost" id="cal-next" type="button" aria-label="Next month">&#8250;</button>
+      </div>
+      <div class="cal-grid" id="cal-grid" role="group" aria-label="Month"></div>
+    </div>
+    <i class="grip" aria-hidden="true"></i>
+  </section>
+  <section class="w" data-w="timer" id="timer-section" hidden>
+    <div class="panel">
+      <div class="seg" role="group" aria-label="Timer or stopwatch">
+        <button type="button" id="tm-timer" aria-pressed="true">Timer</button>
+        <button type="button" id="tm-watch" aria-pressed="false">Stopwatch</button>
+      </div>
+      <div class="tm-read" id="tm-read" role="timer" aria-live="off">05:00</div>
+      <div class="tm-row">
+        <input id="tm-min" type="number" min="1" max="180" value="5" aria-label="Minutes" class="tm-min">
+        <button class="ghost" id="tm-go" type="button">Start</button>
+        <button class="ghost" id="tm-reset" type="button">Reset</button>
+      </div>
+    </div>
+    <i class="grip" aria-hidden="true"></i>
+  </section>
+  <section class="w" data-w="pomodoro" id="pomo-section" hidden>
+    <div class="panel">
+      <h2 id="pomo-title">Focus</h2>
+      <div class="tm-read" id="pomo-read" role="timer" aria-live="off">25:00</div>
+      <div class="tm-row">
+        <button class="ghost" id="pomo-go" type="button">Start</button>
+        <button class="ghost" id="pomo-reset" type="button">Reset</button>
+      </div>
+      <p class="none" id="pomo-count">0 focus sessions today</p>
+    </div>
+    <i class="grip" aria-hidden="true"></i>
+  </section>
+  <section class="w" data-w="countdown" id="countdown-section" hidden>
+    <div class="panel">
+      <h2 id="cd-name">Countdown</h2>
+      <div class="tm-read" id="cd-read">Set a date</div>
+      <form id="cd-form" class="qform" autocomplete="off">
+        <input id="cd-label" type="text" placeholder="Event" aria-label="Event name" maxlength="40">
+        <input id="cd-date" type="date" aria-label="Date">
+        <button class="ghost" type="submit">Set</button>
+      </form>
+    </div>
+    <i class="grip" aria-hidden="true"></i>
+  </section>
+  <section class="w" data-w="worldclock" id="world-section" hidden>
+    <div class="panel">
+      <h2>World clock</h2>
+      <ul class="qlist" id="world-list"></ul>
+      <form id="world-form" class="qform" autocomplete="off">
+        <select id="world-zone" aria-label="Time zone"></select>
+        <button class="ghost" type="submit">Add</button>
+      </form>
+    </div>
+    <i class="grip" aria-hidden="true"></i>
+  </section>
 </main>
 <script>
 "use strict";
@@ -204,7 +321,7 @@ const SEARCH = (DATA && DATA.search) || "https://duckduckgo.com/?q=%s";
 
 // ---- Theme: presets, derived colours, wallpapers, clock. Identical copy in ui.html and home.html. ----
 // Every text colour is computed against the surface it sits on, so any accent a user picks stays readable.
-// Colour tokens: accent and secondary are top-level; bg, surface, text, sun, horizon and ground are optional
+// Colour tokens: accent and secondary are top-level; bg, surface, text, horizon and ground are optional
 // overrides in theme.colors. An empty override means "derive it from the preset and the accent".
 const PRESETS = {
   cobalt:  {name: "Cobalt Flare", dark: "#061030", light: "#eef3ff", accent: "#ffd23f", secondary: "#5ce1ff", wall: "sunset",
@@ -216,12 +333,12 @@ const PRESETS = {
   ops:     {name: "Midnight Ops", dark: "#0b1020", light: "#eef0ff", accent: "#7c5cff", secondary: "#00d0a4", wall: "grid"},
   paper:   {name: "Paper",        dark: "#15171a", light: "#f4f1ea", accent: "#8a5a00", secondary: "#4e6f8e", wall: "plain"},
 };
-const COLOR_KEYS = ["bg", "surface", "text", "sun", "horizon", "ground"];
+const COLOR_KEYS = ["bg", "surface", "text", "horizon", "ground"];
 const DEFAULT_THEME = {
   preset: "cobalt", mode: "dark", accent: "#ffd23f", secondary: "#5ce1ff", colors: {}, panelAlpha: 100,
-  wallpaper: {kind: "builtin", id: "sunset", dim: 10, blur: 0},
+  wallpaper: {kind: "builtin", id: "sunset", dim: 10, blur: 0, fit: "fill"},
   radius: 8, density: "cosy",
-  home: {clock: true, clock24: true, search: true, topSites: true, asleep: true, bookmarks: true},
+  home: {clock24: true},
 };
 
 function hexOr(value, fallback) {
@@ -235,7 +352,7 @@ function clampNum(value, fallback, low, high) {
   return Math.min(high, Math.max(low, n));
 }
 // Fills every missing or invalid field with a default, so a partial or old object still works.
-// Sun and stripes default from the preset, so an old theme does not suddenly gain a sun.
+// Stripes default from the preset, so an old theme does not suddenly gain them. The sun is not a setting.
 function normaliseTheme(raw) {
   const r = typeof raw === "string" ? {mode: raw} : (raw && typeof raw === "object" ? raw : {});
   const d = DEFAULT_THEME;
@@ -243,11 +360,8 @@ function normaliseTheme(raw) {
   const pr = PRESETS[preset];
   const wr = r.wallpaper && typeof r.wallpaper === "object" ? r.wallpaper : {};
   const wall = {kind: wr.kind === "custom" ? "custom" : "builtin", id: wr.id, dim: clampNum(wr.dim, d.wallpaper.dim, 0, 80),
-    blur: clampNum(wr.blur, 0, 0, 12)};
+    blur: clampNum(wr.blur, 0, 0, 12), fit: ["fill", "fit", "tile"].includes(wr.fit) ? wr.fit : "fill"};
   if (!BUILTIN_WALLS[wall.id]) wall.id = pr.wall;
-  const sr = typeof wr.sun === "object" && wr.sun ? wr.sun : {};
-  wall.sun = {on: typeof sr.on === "boolean" ? sr.on : !!pr.sunOn, x: clampNum(sr.x, 84, 0, 100),
-    y: clampNum(sr.y, 24, 0, 100), size: clampNum(sr.size, 260, 60, 600)};
   const tr = typeof wr.stripes === "object" && wr.stripes ? wr.stripes : {};
   wall.stripes = {on: typeof tr.on === "boolean" ? tr.on : !!pr.stripesOn, height: clampNum(tr.height, 24, 6, 60)};
   const cr = typeof r.colors === "object" && r.colors ? r.colors : {};
@@ -302,7 +416,7 @@ function palette(t, dark) {
   const accent = t.accent, secondary = t.secondary;
   const horizon = c.horizon || p.horizon || mixHex(base, secondary, 0.3);
   const ground = c.ground || p.ground || mixHex(base, secondary, 0.42);
-  const sun = c.sun || p.sun || mixHex(accent, "#ffffff", 0.55);
+  const sun = p.sun || mixHex(accent, "#ffffff", 0.55);
   const glow = mixHex(horizon, secondary, 0.5);
   return {
     chrome: dark ? mixHex(base, "#000000", 0.28) : mixHex(base, "#000000", 0.07),
@@ -342,8 +456,14 @@ const BUILTIN_WALLS = {
   aurora:   {name: "Aurora",   img: "radial-gradient(60% 75% at 12% 15%, var(--accent-a), transparent 70%), radial-gradient(55% 70% at 92% 90%, var(--secondary-a), transparent 70%), var(--chrome)"},
   halftone: {name: "Halftone", img: "radial-gradient(var(--accent-a) 1.3px, transparent 1.8px) 0 0 / 18px 18px, radial-gradient(circle at 100% 100%, var(--accent-soft), transparent 60%), var(--chrome)"},
   stripes:  {name: "Stripes",  img: "repeating-linear-gradient(115deg, var(--chrome) 0 26px, var(--accent-faint) 26px 30px), var(--chrome)"},
-  sunset:   {name: "Sunset",   img: "linear-gradient(180deg, var(--chrome), var(--accent-a) 70%, var(--ground-thumb, var(--chrome)))"},
+  sunset:   {name: "Sunset",   img: "radial-gradient(circle at 84% 34%, var(--sun-core, #fffbd6) 0 9%, transparent 10%), linear-gradient(180deg, var(--chrome), var(--accent-a) 70%, var(--ground-thumb, var(--chrome)))"},
+  dusk:     {name: "Dusk",     img: "linear-gradient(160deg, #2a1245 0%, #c2456b 62%, #ffb36b 100%)"},
+  ocean:    {name: "Ocean",    img: "linear-gradient(180deg, #06263f 0%, #0f6c86 60%, #5fd0c2 100%)"},
+  night:    {name: "Night",    img: "linear-gradient(180deg, #05070f 0%, #14213d 100%)"},
+  ember:    {name: "Ember",    img: "linear-gradient(135deg, #1a0a06 0%, #7a2a10 60%, #ff7a2f 100%)"},
 };
+// How a custom image sits in the window: fill it, fit it inside, or tile it.
+const FIT_CSS = {fill: "center / cover no-repeat", fit: "center / contain no-repeat", tile: "0 0 / auto repeat"};
 
 // Bakes a blur into a smaller copy of a user image once, so the page never runs a live blur filter.
 function bakeWallpaper(src, blur) {
@@ -373,7 +493,7 @@ function setWallpaper(t, customSrc, root, sky) {
   root.style.setProperty("--wall-dim", t.wallpaper.dim ? alphaOf("#000000", (t.wallpaper.dim / 100).toFixed(2)) : "rgba(0, 0, 0, 0)");
   if (t.wallpaper.kind === "custom" && customSrc) {
     const key = customSrc + "|" + t.wallpaper.blur;
-    const apply = src => root.style.setProperty("--wall", 'url("' + src + '") center / cover no-repeat, var(--chrome)');
+    const apply = src => root.style.setProperty("--wall", 'url("' + src + '") ' + FIT_CSS[t.wallpaper.fit] + ', var(--chrome)');
     if (key === bakedKey && bakedSrc) return apply(bakedSrc);
     bakeWallpaper(customSrc, t.wallpaper.blur).then(src => { bakedKey = key; bakedSrc = src; apply(src); });
     return;
@@ -411,9 +531,10 @@ function applyTheme(raw, customSrc) {
   set("--sky-top", p.sky.top); set("--sky-mid", p.sky.mid); set("--sky-low", p.sky.low); set("--sky-glow", p.sky.glow);
   set("--ground", p.ground); set("--horizon", p.horizon); set("--ground-thumb", p.ground);
   set("--sun-core", p.sun); set("--sun-edge", p.sunEdge); set("--sun-glow", p.sunGlow);
-  set("--sun-x", t.wallpaper.sun.x); set("--sun-y", t.wallpaper.sun.y); set("--sun-size", t.wallpaper.sun.size + "px");
+  // The sun is part of the sunset artwork: fixed place and size, shown only with that wallpaper.
+  set("--sun-x", 84); set("--sun-y", 24); set("--sun-size", "260px");
   set("--stripe-h", t.wallpaper.stripes.height + "%");
-  root.dataset.sun = t.wallpaper.sun.on ? "on" : "off";
+  root.dataset.sun = t.wallpaper.kind === "builtin" && t.wallpaper.id === "sunset" ? "on" : "off";
   root.dataset.stripes = t.wallpaper.stripes.on ? "on" : "off";
   set("--r", t.radius + "px"); set("--r-lg", (t.radius + 4) + "px"); set("--r-s", Math.max(0, t.radius - 2) + "px");
   set("--row-h", t.density === "compact" ? "36px" : t.density === "roomy" ? "56px" : "46px");
@@ -453,8 +574,11 @@ function webUrl(url) {
 function el(tag, attributes, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attributes || {})) {
+    if (value === null || value === undefined || value === false) continue;
     if (key === "text") node.textContent = value;
-    else node.setAttribute(key, value);
+    else if (key.startsWith("on")) node[key] = value;
+    else if (key === "value") node.value = value;
+    else node.setAttribute(key, value === true ? "" : value);
   }
   node.append(...children.filter(c => c !== null && c !== undefined));
   return node;
@@ -475,6 +599,16 @@ function link(item, kind) {
       el("span", {class: "label", text: title}), el("span", {class: "host", text: hostOf(url)}));
   }
   return a;
+}
+
+// A web address typed into the quick link form: a full web address, or a bare host such as example.com.
+function typedAddress(text) {
+  const typed = text.trim();
+  if (webUrl(typed)) return webUrl(typed);
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?(\/\S*)?$/i.test(typed) || /^localhost(:\d+)?(\/\S*)?$/i.test(typed)) {
+    return "https://" + typed;
+  }
+  return null;
 }
 
 // Turns what was typed into an address, or a search when it is not one.
@@ -501,34 +635,67 @@ document.getElementById("customise").addEventListener("click", () => {
 });
 
 // ---- Layout. A layout stores each widget as fractions of the stage, so it fits any window size. ----
-// Saved through the core as {cmd: "layout", layout}. A null layout means the default.
+// A widget is on the page when it has an entry in the layout. Saved through the core as {cmd: "layout", layout}.
+// A null layout means the default: the clock, search, asleep tabs and bookmarks. Widget content (links, notes,
+// to-do items) is kept in each entry's data.
 const GRID = {cols: 12, rows: 24};
 const WIDGETS = {
-  clock:     {label: "Clock",      minW: 220, minH: 110, cells: [3, 1, 6, 5]},
-  search:    {label: "Search",     minW: 260, minH: 84,  cells: [3, 7, 6, 3]},
-  topSites:  {label: "Top sites",  minW: 300, minH: 150, cells: [2, 11, 8, 9]},
-  asleep:    {label: "Asleep tabs", minW: 260, minH: 96, cells: [2, 21, 3, 3]},
-  bookmarks: {label: "Bookmarks",  minW: 260, minH: 72,  cells: [6, 21, 4, 3]},
+  clock:     {label: "Clock",       minW: 220, minH: 110, cells: [3, 1, 6, 5],  blurb: "The time and date"},
+  search:    {label: "Search",      minW: 260, minH: 84,  cells: [3, 7, 6, 3],  blurb: "The address and search box"},
+  asleep:    {label: "Asleep tabs", minW: 260, minH: 96,  cells: [2, 21, 3, 3], blurb: "Tabs unloaded to save memory"},
+  bookmarks: {label: "Bookmarks",   minW: 260, minH: 72,  cells: [6, 21, 4, 3], blurb: "Your saved bookmarks"},
+  links:     {label: "Quick links", minW: 240, minH: 120, cells: [9, 1, 3, 7],  blurb: "Shortcuts you edit"},
+  notes:     {label: "Notes",       minW: 220, minH: 120, cells: [9, 9, 3, 6],  blurb: "A few lines you keep"},
+  todo:      {label: "To do",       minW: 220, minH: 140, cells: [0, 9, 3, 8],  blurb: "A checklist"},
+  calendar:  {label: "Calendar",    minW: 240, minH: 220, cells: [0, 1, 3, 8],  blurb: "This month, with today marked"},
+  timer:     {label: "Timer",       minW: 220, minH: 160, cells: [6, 15, 3, 6], blurb: "A countdown or a stopwatch"},
+  pomodoro:  {label: "Focus timer",  minW: 220, minH: 140, cells: [6, 11, 3, 4], blurb: "25-minute focus, 5-minute break"},
+  countdown: {label: "Countdown",     minW: 220, minH: 140, cells: [3, 15, 3, 5], blurb: "Days until a date you choose"},
+  worldclock:{label: "World clock",   minW: 220, minH: 120, cells: [9, 17, 3, 4], blurb: "Times in other cities"},
 };
 const WIDGET_IDS = Object.keys(WIDGETS);
+const DEFAULT_IDS = ["clock", "search", "asleep", "bookmarks"];
+const MAX_ITEMS = 30;
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function cellsFor(id) {
+  const [c, r, w, h] = WIDGETS[id].cells;
+  return {x: c / GRID.cols, y: r / GRID.rows, w: w / GRID.cols, h: h / GRID.rows};
+}
 function defaultLayout() {
   const widgets = {};
-  for (const id of WIDGET_IDS) {
-    const [c, r, w, h] = WIDGETS[id].cells;
-    widgets[id] = {x: c / GRID.cols, y: r / GRID.rows, w: w / GRID.cols, h: h / GRID.rows};
-  }
+  for (const id of DEFAULT_IDS) widgets[id] = cellsFor(id);
   return {version: 1, mode: "grid", widgets};
 }
+// Keeps only well-formed content, with limits on length and count.
+function cleanData(id, data) {
+  if (!data || typeof data !== "object") return undefined;
+  const text = v => typeof v === "string" ? v : "";
+  if (id === "countdown") return {name: text(data.name).slice(0, 40), date: /^\d{4}-\d{2}-\d{2}$/.test(data.date) ? data.date : ""};
+  if (id === "worldclock") return {zones: Array.isArray(data.zones) ? data.zones.filter(z => typeof z === "string" && /^[A-Za-z_\/+-]{1,40}$/.test(z)).slice(0, 8) : []};
+  if (id === "links") {
+    const items = Array.isArray(data.items) ? data.items.filter(i => i && webUrl(i.url)).slice(0, MAX_ITEMS)
+      .map(i => ({title: text(i.title).slice(0, 80), url: webUrl(i.url).slice(0, 2000)})) : [];
+    return {items};
+  }
+  if (id === "notes") return {text: text(data.text).slice(0, 4000)};
+  if (id === "todo") {
+    const items = Array.isArray(data.items) ? data.items.filter(i => i && typeof i.text === "string").slice(0, MAX_ITEMS)
+      .map(i => ({text: i.text.slice(0, 200), done: !!i.done})) : [];
+    return {items};
+  }
+  return undefined;
+}
 function normaliseLayout(raw) {
-  const base = defaultLayout();
-  if (!raw || typeof raw !== "object" || raw.version !== 1) return base;
+  if (!raw || typeof raw !== "object" || raw.version !== 1 || !raw.widgets || typeof raw.widgets !== "object") return defaultLayout();
   const widgets = {};
   for (const id of WIDGET_IDS) {
-    const f = raw.widgets && typeof raw.widgets[id] === "object" ? raw.widgets[id] : {};
-    const b = base.widgets[id];
-    const w = clamp(typeof f.w === "number" ? f.w : b.w, 0.01, 1), h = clamp(typeof f.h === "number" ? f.h : b.h, 0.01, 1);
-    widgets[id] = {w, h, x: clamp(typeof f.x === "number" ? f.x : b.x, 0, 1 - w), y: clamp(typeof f.y === "number" ? f.y : b.y, 0, 1 - h)};
+    const f = raw.widgets[id];
+    if (!f || typeof f !== "object") continue;
+    const w = clamp(typeof f.w === "number" ? f.w : 0.25, 0.01, 1), h = clamp(typeof f.h === "number" ? f.h : 0.2, 0.01, 1);
+    const entry = {w, h, x: clamp(typeof f.x === "number" ? f.x : 0, 0, 1 - w), y: clamp(typeof f.y === "number" ? f.y : 0, 0, 1 - h)};
+    const data = cleanData(id, f.data);
+    if (data) entry.data = data;
+    widgets[id] = entry;
   }
   return {version: 1, mode: raw.mode === "free" ? "free" : "grid", widgets};
 }
@@ -554,8 +721,14 @@ function paint(id, r) {
   const style = nodes[id].style;
   style.left = r.x + "px"; style.top = r.y + "px"; style.width = r.w + "px"; style.height = r.h + "px";
 }
+// Shows the widgets in the layout, hides the rest, and places the shown ones.
 function place() {
-  for (const id of WIDGET_IDS) paint(id, clampPx(id, pxOf(id)));
+  for (const id of WIDGET_IDS) {
+    const on = !!layout.widgets[id];
+    nodes[id].hidden = !on;
+    if (on) paint(id, clampPx(id, pxOf(id)));
+  }
+  renderTray();
 }
 // Grid mode snaps to 12 columns and 24 rows; free mode keeps the exact fractions.
 function snap(f) {
@@ -569,7 +742,8 @@ function store(id, px) {
   const f = {x: px.x / s.w, y: px.y / s.h, w: px.w / s.w, h: px.h / s.h};
   let next = layout.mode === "grid" ? snap(f) : f;
   next = {x: clamp(next.x, 0, 1 - next.w), y: clamp(next.y, 0, 1 - next.h), w: next.w, h: next.h};
-  layout.widgets[id] = next;
+  const data = layout.widgets[id] && layout.widgets[id].data;
+  layout.widgets[id] = data ? Object.assign(next, {data}) : next;
   place();
   describe(id);
   scheduleSave();
@@ -609,6 +783,7 @@ function onWidgetKey(event, id) {
 // Pointer: drag a widget by its body, or resize it from the corner grip. Escape cancels a drag.
 function beginPointer(event, id, resizing) {
   if (!document.body.classList.contains("editing") || event.button !== 0) return;
+  if (event.target.closest && event.target.closest("button")) return;
   event.preventDefault();
   event.stopPropagation();
   const node = nodes[id];
@@ -640,6 +815,45 @@ function beginPointer(event, id, resizing) {
   document.addEventListener("keydown", abort);
 }
 
+// Adding and removing. Removing takes a widget off the page; its content goes with it.
+function addWidget(id) {
+  layout.widgets[id] = cellsFor(id);
+  place();
+  describe(id);
+  scheduleSave();
+  closeTray();
+  nodes[id].focus();
+}
+function removeWidget(id) {
+  const label = WIDGETS[id].label;
+  delete layout.widgets[id];
+  place();
+  scheduleSave();
+  document.getElementById("edit-status").textContent = label + " removed. Add widget brings it back.";
+  document.getElementById("add-widget").focus();
+}
+function renderTray() {
+  const tray = document.getElementById("tray");
+  if (!tray) return;
+  const missing = WIDGET_IDS.filter(id => !layout.widgets[id]);
+  tray.textContent = "";
+  if (!missing.length) {
+    tray.append(el("p", {class: "tray-none", text: "Every widget is on the page."}));
+    return;
+  }
+  for (const id of missing) {
+    tray.append(el("button", {type: "button", class: "tray-item", onclick: () => addWidget(id)},
+      el("b", {text: WIDGETS[id].label}), el("span", {text: WIDGETS[id].blurb})));
+  }
+}
+function openTray(on) {
+  const tray = document.getElementById("tray"), button = document.getElementById("add-widget");
+  tray.hidden = !on;
+  button.setAttribute("aria-expanded", String(on));
+  if (on) renderTray();
+}
+function closeTray() { openTray(false); }
+
 function setEditing(on) {
   document.body.classList.toggle("editing", on);
   const toggle = document.getElementById("edit-toggle");
@@ -656,6 +870,7 @@ function setEditing(on) {
       node.removeAttribute("aria-label");
     }
   }
+  if (!on) closeTray();
   document.getElementById("mode-free").setAttribute("aria-pressed", String(layout.mode === "free"));
   document.getElementById("mode-grid").setAttribute("aria-pressed", String(layout.mode === "grid"));
   document.getElementById("edit-status").textContent = on ? "Drag a widget or use the arrow keys. Escape leaves." : "";
@@ -663,7 +878,7 @@ function setEditing(on) {
 function setMode(mode) {
   if (layout.mode === mode) return;
   layout.mode = mode;
-  if (mode === "grid") for (const id of WIDGET_IDS) layout.widgets[id] = snap(layout.widgets[id]);
+  if (mode === "grid") for (const id of WIDGET_IDS) if (layout.widgets[id]) layout.widgets[id] = snap(layout.widgets[id]);
   place();
   setEditing(document.body.classList.contains("editing"));
   scheduleSave();
@@ -673,15 +888,18 @@ for (const id of WIDGET_IDS) {
   const node = nodes[id];
   node.addEventListener("pointerdown", event => beginPointer(event, id, !!(event.target.classList && event.target.classList.contains("grip"))));
   node.addEventListener("keydown", event => onWidgetKey(event, id));
+  node.append(el("button", {class: "wx", type: "button", "aria-label": "Remove " + WIDGETS[id].label, title: "Remove from the page",
+    onclick: () => removeWidget(id)}, "\u00d7"));
 }
 document.getElementById("edit-toggle").addEventListener("click", () => {
   const on = !document.body.classList.contains("editing");
   setEditing(on);
-  if (on) nodes[WIDGET_IDS.find(id => !nodes[id].hidden) || "search"].focus();
+  if (on) nodes[WIDGET_IDS.find(id => layout.widgets[id]) || "search"].focus();
 });
 document.getElementById("done-edit").addEventListener("click", () => { setEditing(false); document.getElementById("edit-toggle").focus(); });
 document.getElementById("mode-free").addEventListener("click", () => setMode("free"));
 document.getElementById("mode-grid").addEventListener("click", () => setMode("grid"));
+document.getElementById("add-widget").addEventListener("click", () => openTray(document.getElementById("tray").hidden));
 document.getElementById("reset-layout").addEventListener("click", () => {
   layout = defaultLayout();
   place();
@@ -697,46 +915,237 @@ document.addEventListener("keydown", event => {
 if (window.ResizeObserver) new ResizeObserver(place).observe(stage);
 window.addEventListener("resize", place);
 
-// Widgets shown: each follows its switch in Customise. Asleep tabs and the search need data to show.
-const engine = DATA && DATA.engine;
-document.getElementById("engine").textContent = engine ? "Searching with " + engine : "";
-q.placeholder = engine ? "Search " + engine + " or enter address" : "Search or enter address";
-document.getElementById("search-box").hidden = !theme.home.search;
-
-// Clock: the text changes once a minute. Nothing animates.
-if (theme.home.clock) {
-  const timeEl = document.getElementById("time");
-  const dateEl = document.getElementById("date");
-  nodes.clock.hidden = false;
-  scheduleClock(() => {
-    const c = clockText(theme.home.clock24);
-    timeEl.textContent = c.time;
-    dateEl.textContent = c.date;
+// ---- Widget content. Editing happens outside edit mode; the content is saved in the layout. ----
+function saveContent(id, data) {
+  if (!layout.widgets[id]) return;
+  layout.widgets[id].data = data;
+  scheduleSave();
+}
+// Quick links: a list of shortcuts with a small form to add one.
+function renderLinks() {
+  const list = document.getElementById("qlinks");
+  const items = (layout.widgets.links && layout.widgets.links.data && layout.widgets.links.data.items) || [];
+  list.textContent = "";
+  items.forEach((item, index) => {
+    const a = link(item, "item");
+    if (!a) return;
+    list.append(el("li", {}, a, el("button", {class: "x-del", type: "button", "aria-label": "Remove " + (item.title || item.url),
+      onclick: () => { const next = items.filter((_, i) => i !== index); saveContent("links", {items: next}); renderLinks(); }}, "\u00d7")));
+  });
+  document.getElementById("qlinks-none").hidden = items.length > 0;
+}
+document.getElementById("qlink-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const title = document.getElementById("qlink-title"), url = document.getElementById("qlink-url"), status = document.getElementById("qlink-status");
+  const address = typedAddress(url.value);
+  if (!address) { status.textContent = "Type a web address, for example example.com"; return; }
+  const items = ((layout.widgets.links && layout.widgets.links.data && layout.widgets.links.data.items) || []).slice();
+  if (items.length >= MAX_ITEMS) { status.textContent = "This list is full."; return; }
+  items.push({title: title.value.trim().slice(0, 80) || hostOf(address), url: address});
+  saveContent("links", {items});
+  title.value = ""; url.value = ""; status.textContent = "";
+  renderLinks();
+});
+// Notes: saved a moment after typing stops.
+const notesText = document.getElementById("notes-text");
+notesText.value = (layout.widgets.notes && layout.widgets.notes.data && layout.widgets.notes.data.text) || "";
+notesText.addEventListener("input", () => saveContent("notes", {text: notesText.value}));
+// To do: a checklist.
+function renderTodo() {
+  const list = document.getElementById("todo-list");
+  const items = (layout.widgets.todo && layout.widgets.todo.data && layout.widgets.todo.data.items) || [];
+  list.textContent = "";
+  items.forEach((item, index) => {
+    const box = el("input", {type: "checkbox", "aria-label": "Done: " + item.text});
+    box.checked = item.done;
+    box.onchange = () => { const next = items.map((x, i) => i === index ? {text: x.text, done: box.checked} : x); saveContent("todo", {items: next}); renderTodo(); };
+    list.append(el("li", {class: item.done ? "done" : ""}, box, el("span", {text: item.text}),
+      el("button", {class: "x-del", type: "button", "aria-label": "Remove " + item.text,
+        onclick: () => { saveContent("todo", {items: items.filter((_, i) => i !== index)}); renderTodo(); }}, "\u00d7")));
   });
 }
+document.getElementById("todo-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const input = document.getElementById("todo-new");
+  const text = input.value.trim().slice(0, 200);
+  if (!text) return;
+  const items = ((layout.widgets.todo && layout.widgets.todo.data && layout.widgets.todo.data.items) || []).slice(0, MAX_ITEMS - 1);
+  items.push({text, done: false});
+  saveContent("todo", {items});
+  input.value = "";
+  renderTodo();
+});
+// Calendar: the month shown, with today marked. It re-renders only when the month changes.
+let calMonth = new Date();
+calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth(), 1);
+function renderCalendar() {
+  const grid = document.getElementById("cal-grid");
+  document.getElementById("cal-title").textContent = MONTHS_LONG[calMonth.getMonth()] + " " + calMonth.getFullYear();
+  grid.textContent = "";
+  for (const d of ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]) grid.append(el("span", {class: "cal-dow", "aria-hidden": "true", text: d}));
+  const lead = (calMonth.getDay() + 6) % 7, days = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 0).getDate();
+  const today = new Date();
+  for (let i = 0; i < lead; i++) grid.append(el("span", {class: "cal-day blank", "aria-hidden": "true"}));
+  for (let d = 1; d <= days; d++) {
+    const isToday = today.getFullYear() === calMonth.getFullYear() && today.getMonth() === calMonth.getMonth() && today.getDate() === d;
+    grid.append(el("span", {class: "cal-day" + (isToday ? " today" : ""), "aria-current": isToday ? "date" : null, text: String(d)}));
+  }
+}
+document.getElementById("cal-prev").addEventListener("click", () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); renderCalendar(); });
+document.getElementById("cal-next").addEventListener("click", () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); renderCalendar(); });
+renderCalendar();
+// Timer and stopwatch. The clock only runs while a timer is running, so an idle page does no work.
+const tm = {mode: "timer", running: false, base: 0, startedAt: 0, total: 5 * 60000, timer: 0};
+const pad = n => String(n).padStart(2, "0");
+function tmElapsed() { return tm.base + (tm.running ? Date.now() - tm.startedAt : 0); }
+function tmText(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+  return (h ? h + ":" + pad(m) : pad(m)) + ":" + pad(sec);
+}
+function tmRender() {
+  const left = tm.mode === "timer" ? Math.max(0, tm.total - tmElapsed()) : tmElapsed();
+  document.getElementById("tm-read").textContent = tmText(left);
+  document.getElementById("tm-go").textContent = tm.running ? "Pause" : (tmElapsed() > 0 && tm.mode === "watch" ? "Resume" : "Start");
+  document.getElementById("tm-min").hidden = tm.mode !== "timer";
+  if (tm.mode === "timer" && tm.running && left <= 0) {
+    tmStop();
+    document.getElementById("tm-read").textContent = "Done";
+  }
+}
+function tmStop() {
+  tm.base = tmElapsed(); tm.running = false; clearInterval(tm.timer); tm.timer = 0; tmRender();
+}
+function tmGo() {
+  if (tm.running) return tmStop();
+  if (tm.mode === "timer" && tmElapsed() >= tm.total) { tm.base = 0; }
+  tm.running = true; tm.startedAt = Date.now();
+  clearInterval(tm.timer); tm.timer = setInterval(tmRender, 250);
+  tmRender();
+}
+function tmReset() { tmStop(); tm.base = 0; if (tm.mode === "timer") tm.total = Math.max(1, Math.min(180, Number(document.getElementById("tm-min").value) || 5)) * 60000; tmRender(); }
+function tmMode(mode) {
+  tmStop(); tm.mode = mode; tm.base = 0;
+  document.getElementById("tm-timer").setAttribute("aria-pressed", String(mode === "timer"));
+  document.getElementById("tm-watch").setAttribute("aria-pressed", String(mode === "watch"));
+  tmRender();
+}
+tmRender();
+document.getElementById("tm-timer").addEventListener("click", () => tmMode("timer"));
+document.getElementById("tm-watch").addEventListener("click", () => tmMode("watch"));
+document.getElementById("tm-go").addEventListener("click", tmGo);
+document.getElementById("tm-reset").addEventListener("click", tmReset);
+document.getElementById("tm-min").addEventListener("change", tmReset);
+
+// ---- Focus timer, countdown and world clock. Nothing runs unless the widget is on the page and active. ----
+const pomo = {focus: true, left: 25 * 60000, running: false, endAt: 0, sessions: 0, timer: 0};
+function pomoRender() {
+  const ms = pomo.running ? Math.max(0, pomo.endAt - Date.now()) : pomo.left;
+  document.getElementById("pomo-read").textContent = tmText(ms);
+  document.getElementById("pomo-title").textContent = pomo.focus ? "Focus" : "Break";
+  document.getElementById("pomo-go").textContent = pomo.running ? "Pause" : "Start";
+  document.getElementById("pomo-count").textContent = pomo.sessions + (pomo.sessions === 1 ? " focus session" : " focus sessions") + " this visit";
+  if (pomo.running && ms <= 0) {
+    if (pomo.focus) pomo.sessions++;
+    pomo.focus = !pomo.focus;
+    pomo.left = (pomo.focus ? 25 : 5) * 60000;
+    pomoStop(false);
+    document.getElementById("pomo-read").textContent = tmText(pomo.left);
+  }
+}
+function pomoStop(keep) {
+  if (pomo.running && keep) pomo.left = Math.max(0, pomo.endAt - Date.now());
+  pomo.running = false; clearInterval(pomo.timer); pomo.timer = 0; pomoRender();
+}
+document.getElementById("pomo-go").addEventListener("click", () => {
+  if (pomo.running) return pomoStop(true);
+  pomo.running = true; pomo.endAt = Date.now() + pomo.left;
+  clearInterval(pomo.timer); pomo.timer = setInterval(pomoRender, 1000); pomoRender();
+});
+document.getElementById("pomo-reset").addEventListener("click", () => {
+  pomoStop(false); pomo.focus = true; pomo.left = 25 * 60000; pomoRender();
+});
+pomoRender();
+
+// Countdown: the date and name are kept in the layout entry, so they persist with it.
+function cdRender() {
+  const data = layout.widgets.countdown && layout.widgets.countdown.data;
+  const read = document.getElementById("cd-read");
+  if (!data || !data.date) { read.textContent = "Set a date"; document.getElementById("cd-name").textContent = "Countdown"; return; }
+  const [y, m, d] = data.date.split("-").map(Number);
+  const target = new Date(y, m - 1, d), now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = Math.round((target - today) / 86400000);
+  read.textContent = days > 0 ? days + (days === 1 ? " day" : " days") : days === 0 ? "Today" : Math.abs(days) + " days ago";
+  document.getElementById("cd-name").textContent = data.name || "Countdown";
+}
+document.getElementById("cd-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const date = document.getElementById("cd-date").value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+  saveContent("countdown", {name: document.getElementById("cd-label").value.trim().slice(0, 40), date});
+  cdRender();
+});
+cdRender();
+
+// World clock: a list of zones the user adds. Only the zone names are kept, and each time is read from the browser.
+const ZONES = ["UTC", "America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Paris", "Asia/Tokyo", "Asia/Kolkata", "Australia/Sydney"];
+const zoneSel = document.getElementById("world-zone");
+zoneSel.append(...ZONES.map(z => el("option", {value: z, text: z.replace(/_/g, " ")})));
+function worldRender() {
+  const list = document.getElementById("world-list");
+  const zones = (layout.widgets.worldclock && layout.widgets.worldclock.data && layout.widgets.worldclock.data.zones) || [];
+  list.textContent = "";
+  const now = new Date();
+  zones.forEach((zone, index) => {
+    let time = "";
+    try { time = new Intl.DateTimeFormat(undefined, {timeZone: zone, hour: "2-digit", minute: "2-digit", hour12: !(theme.home && theme.home.clock24)}).format(now); }
+    catch (e) { time = "Unknown zone"; }
+    list.append(el("li", {}, el("span", {text: zone.replace(/_/g, " ")}), el("span", {text: time}),
+      el("button", {class: "x-del", type: "button", "aria-label": "Remove " + zone,
+        onclick: () => { saveContent("worldclock", {zones: zones.filter((_, i) => i !== index)}); worldRender(); }}, "\u00d7")));
+  });
+}
+document.getElementById("world-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const zone = zoneSel.value;
+  const zones = ((layout.widgets.worldclock && layout.widgets.worldclock.data && layout.widgets.worldclock.data.zones) || []).slice();
+  if (!zones.includes(zone) && zones.length < 8) zones.push(zone);
+  saveContent("worldclock", {zones});
+  worldRender();
+});
+setInterval(() => { if (layout.widgets.worldclock) worldRender(); }, 30000);
+worldRender();
+
+// Widgets shown: the layout decides. Asleep tabs and the search need data to show.
+const engine = DATA && DATA.engine;
+// The engine switcher appears only when the core sends the list (DATA.engines: [[name, value], ...]).
+// It sends the choice back as {cmd: "search_engine", value}; the core must accept that from this page.
+if (DATA && Array.isArray(DATA.engines) && DATA.engines.length) {
+  const pick = document.getElementById("engine-pick");
+  pick.append(...DATA.engines.map(([name, value]) => el("option", {value: String(value), text: name, selected: name === engine})));
+  pick.hidden = false;
+  pick.addEventListener("change", () => console.log("\u0001" + JSON.stringify({cmd: "search_engine", value: pick.value})));
+}
+document.getElementById("engine").textContent = engine ? "Searching with " + engine : "";
+q.placeholder = engine ? "Search " + engine + " or enter address" : "Search or enter address";
+
+// Clock: the text changes once a minute. Nothing animates.
+const timeEl = document.getElementById("time"), dateEl = document.getElementById("date");
+const clock24 = !!(theme.home && theme.home.clock24);
+scheduleClock(() => {
+  const c = clockText(clock24);
+  timeEl.textContent = c.time;
+  dateEl.textContent = c.date;
+});
 
 // Asleep tabs come first: they are the feature, and opening one wakes it.
 const asleep = ((DATA && DATA.asleep) || []).map(item => link(item, "chip")).filter(Boolean);
-if (theme.home.asleep && asleep.length) {
+if (asleep.length) {
   document.getElementById("asleep").append(...asleep.slice(0, 24));
   document.getElementById("asleep-count").textContent = String(asleep.length);
-  nodes.asleep.hidden = false;
 }
 
-if (theme.home.topSites) {
-  const tops = ((DATA && DATA.top) || []).map(item => link(item, "tile")).filter(Boolean);
-  const topBox = document.getElementById("top");
-  if (tops.length) {
-    topBox.append(...tops.slice(0, 12));
-  } else {
-    topBox.replaceWith(el("div", {class: "empty"},
-      el("span", {class: "mark", "aria-hidden": "true", text: "+"}),
-      el("span", {}, el("b", {text: "No top sites yet"}), "Sites you visit often appear here as large tiles.")));
-  }
-  nodes.topSites.hidden = false;
-}
-
-if (theme.home.bookmarks) {
+{
   const marks = ((DATA && DATA.bookmarks) || []).map(item => link(item, "item")).filter(Boolean);
   const bookmarks = document.getElementById("bookmarks");
   if (marks.length) {
@@ -745,7 +1154,6 @@ if (theme.home.bookmarks) {
   } else {
     bookmarks.append(el("p", {class: "none", text: "No bookmarks yet. Press the star in the address bar to save a page."}));
   }
-  nodes.bookmarks.hidden = false;
 }
 
 place();

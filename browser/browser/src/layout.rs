@@ -14,6 +14,7 @@ const TEMP: &str = "start-layout.tmp";
 const MAX_WIDGETS: usize = 64;
 const MAX_ID_LEN: usize = 40;
 const MIN_SIZE: f64 = 0.02;
+const MAX_DATA_LEN: usize = 32 * 1024;
 
 /// A clean copy of a layout, or None if it is not one. Positions and sizes are fractions of the
 /// stage, so they are clamped to keep each widget inside it.
@@ -41,7 +42,14 @@ pub fn sanitize(raw: &Value) -> Option<Value> {
         let h = h.clamp(MIN_SIZE, 1.0);
         let x = x.clamp(0.0, 1.0 - w);
         let y = y.clamp(0.0, 1.0 - h);
-        out.insert(id.clone(), json!({"x": x, "y": y, "w": w, "h": h}));
+        let mut widget = json!({"x": x, "y": y, "w": w, "h": h});
+        // A widget's own data (notes, to-do items, quick links) is kept if it is small enough.
+        if let Some(data) = fields.get("data").filter(|d| !d.is_null()) {
+            if data.to_string().len() <= MAX_DATA_LEN {
+                widget["data"] = data.clone();
+            }
+        }
+        out.insert(id.clone(), widget);
     }
     if out.is_empty() {
         return None;
@@ -111,6 +119,17 @@ mod tests {
         assert!(clean["widgets"].get("../evil").is_none());
         assert!(clean["widgets"].get("notes").is_none());
         assert!(sanitize(&json!({"version": 2, "widgets": {}})).is_none());
+    }
+
+    #[test]
+    fn widget_data_is_kept_when_small() {
+        let raw = json!({"version": 1, "widgets": {
+            "notes": {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2, "data": {"text": "buy milk"}},
+            "todo": {"x": 0.4, "y": 0.1, "w": 0.2, "h": 0.2, "data": "x".repeat(40 * 1024)}
+        }});
+        let clean = sanitize(&raw).expect("valid layout");
+        assert_eq!(clean["widgets"]["notes"]["data"]["text"], "buy milk");
+        assert!(clean["widgets"]["todo"].get("data").is_none());
     }
 
     #[test]
