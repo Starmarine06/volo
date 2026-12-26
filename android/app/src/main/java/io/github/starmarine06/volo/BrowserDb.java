@@ -65,11 +65,6 @@ final class BrowserDb extends SQLiteOpenHelper {
         getWritableDatabase().execSQL("UPDATE bookmarks SET title = ? WHERE url = ?", new Object[] {title, url});
     }
 
-    /** Most visited pages, for the top-sites tiles. */
-    List<HomeView.Item> topSites(int limit) {
-        return query("SELECT url, title FROM history ORDER BY visits DESC, last DESC LIMIT " + limit);
-    }
-
     /** Bookmarks, newest first. */
     List<HomeView.Item> bookmarks() {
         return query("SELECT url, title FROM bookmarks ORDER BY added DESC");

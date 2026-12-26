@@ -1,8 +1,8 @@
 package io.github.starmarine06.volo;
 
 /**
- * Colours for the home page, derived from a preset and the user's accent.
- * Port of palette() and ensureContrast() in src/home.html, so the mobile home matches the desktop design.
+ * Colours for the home page, derived from a preset, the mode, and the user's accent and secondary colours.
+ * Based on palette() and ensureContrast() in the desktop home page (src/home.html).
  * Colours are 0xRRGGBB.
  */
 public final class Palette {
@@ -15,44 +15,43 @@ public final class Palette {
         public final int light;
         public final int accent;
         public final int secondary;
-        /** Sun, horizon and ground colours are only set on presets that have the sunset wallpaper. */
-        public final Integer sun;
+        /** Set only on presets with the sunset wallpaper: the darkened bottom of the sky. */
         public final Integer horizon;
         public final Integer ground;
 
         Preset(String id, String name, int dark, int light, int accent, int secondary,
-               Integer sun, Integer horizon, Integer ground) {
+               Integer horizon, Integer ground) {
             this.id = id;
             this.name = name;
             this.dark = dark;
             this.light = light;
             this.accent = accent;
             this.secondary = secondary;
-            this.sun = sun;
             this.horizon = horizon;
             this.ground = ground;
         }
     }
 
     public static final Preset COBALT = new Preset("cobalt", "Cobalt Flare",
-            0x061030, 0xeef3ff, 0xffd23f, 0x5ce1ff, 0xfffbd6, 0x0b1e62, 0x1b3f8f);
+            0x061030, 0xeef3ff, 0xffd23f, 0x5ce1ff, 0x0b1e62, 0x1b3f8f);
     public static final Preset SIGNAL = new Preset("signal", "Signal",
-            0x0f1113, 0xf4f1ea, 0xf2c14e, 0x7f9cb8, null, null, null);
+            0x0f1113, 0xf4f1ea, 0xf2c14e, 0x7f9cb8, null, null);
     public static final Preset VOLTAGE = new Preset("voltage", "Voltage",
-            0x0a0e1c, 0xeef4ff, 0xc6ff3d, 0x3de3ff, null, null, null);
+            0x0a0e1c, 0xeef4ff, 0xc6ff3d, 0x3de3ff, null, null);
     public static final Preset EMBER = new Preset("ember", "Ember",
-            0x140b0a, 0xfbf0ea, 0xff6b3d, 0xffb547, null, null, null);
+            0x140b0a, 0xfbf0ea, 0xff6b3d, 0xffb547, null, null);
     public static final Preset NEON = new Preset("neon", "Neon Dusk",
-            0x0d0816, 0xf7eefc, 0xff3ea5, 0x29e3ff, null, null, null);
+            0x0d0816, 0xf7eefc, 0xff3ea5, 0x29e3ff, null, null);
     public static final Preset OPS = new Preset("ops", "Midnight Ops",
-            0x0b1020, 0xeef0ff, 0x7c5cff, 0x00d0a4, null, null, null);
+            0x0b1020, 0xeef0ff, 0x7c5cff, 0x00d0a4, null, null);
     public static final Preset PAPER = new Preset("paper", "Paper",
-            0x15171a, 0xf4f1ea, 0x8a5a00, 0x4e6f8e, null, null, null);
+            0x15171a, 0xf4f1ea, 0x8a5a00, 0x4e6f8e, null, null);
 
     public static final Preset[] PRESETS = {COBALT, SIGNAL, VOLTAGE, EMBER, NEON, OPS, PAPER};
 
     /** Every colour the home page paints with, for one mode. */
     public static final class Colors {
+        public final boolean dark;
         public final int chrome;
         public final int card;
         public final int text;
@@ -69,12 +68,10 @@ public final class Palette {
         public final int glow;
         public final int ground;
         public final int horizon;
-        public final int sun;
-        public final boolean dark;
 
         Colors(boolean dark, int chrome, int card, int text, int dim, int line, int accent, int onAccent,
                int accentText, int focus, int sleep, int skyTop, int skyMid, int skyLow, int glow,
-               int ground, int horizon, int sun) {
+               int ground, int horizon) {
             this.dark = dark;
             this.chrome = chrome;
             this.card = card;
@@ -92,7 +89,6 @@ public final class Palette {
             this.glow = glow;
             this.ground = ground;
             this.horizon = horizon;
-            this.sun = sun;
         }
     }
 
@@ -108,7 +104,6 @@ public final class Palette {
         int dim = ensureContrast(mix(text, card, 0.32), card, 4.6);
         int horizon = preset.horizon != null ? preset.horizon : mix(base, secondary, 0.3);
         int ground = preset.ground != null ? preset.ground : mix(base, secondary, 0.42);
-        int sun = preset.sun != null ? preset.sun : mix(accent, WHITE, 0.55);
         int glow = mix(horizon, secondary, 0.5);
         int chrome = dark ? mix(base, BLACK, 0.28) : mix(base, BLACK, 0.07);
         int line = dark ? mix(card, WHITE, 0.14) : mix(base, BLACK, 0.14);
@@ -118,7 +113,7 @@ public final class Palette {
                 ensureContrast(accent, base, 3),
                 ensureContrast(secondary, card, 4.6),
                 base, mix(base, horizon, 0.6), mix(horizon, glow, 0.5), glow,
-                ground, horizon, sun);
+                ground, horizon);
     }
 
     public static int[] rgb(int hex) {

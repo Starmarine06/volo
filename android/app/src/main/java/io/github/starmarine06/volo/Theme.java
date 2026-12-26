@@ -1,12 +1,11 @@
 package io.github.starmarine06.volo;
 
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * What the user chose in Customise: preset, mode, accent, sun and stripes, panel opacity, and which
- * home widgets are shown. Stored as flat string pairs so it needs no JSON library.
+ * What the user chose in Customise: preset, mode, accent and secondary colour, wallpaper, panel opacity
+ * and corner radius. Stored as flat string pairs so it needs no JSON library.
  */
 public final class Theme {
 
@@ -14,39 +13,65 @@ public final class Theme {
     public static final String MODE_LIGHT = "light";
     public static final String MODE_SYSTEM = "system";
 
+    /** Built-in wallpapers, plus a user image. */
+    public enum WallpaperKind {
+        SUNSET("sunset", "Sunset"),
+        PLAIN("plain", "Plain"),
+        GRID("grid", "Grid"),
+        AURORA("aurora", "Aurora"),
+        HALFTONE("halftone", "Halftone"),
+        STRIPES("stripes", "Stripes"),
+        CUSTOM("custom", "Your image");
+
+        public final String id;
+        public final String label;
+
+        WallpaperKind(String id, String label) {
+            this.id = id;
+            this.label = label;
+        }
+
+        public static WallpaperKind byId(String id) {
+            for (WallpaperKind k : values()) {
+                if (k.id.equals(id)) {
+                    return k;
+                }
+            }
+            return null;
+        }
+    }
+
     public final String presetId;
     public final String mode;
     public final int accent;
     public final int secondary;
     /** Panel opacity in percent, 50 to 100. */
     public final int panelAlpha;
-    /** The sun is only ever part of the background, never a widget. */
-    public final boolean sunOn;
-    public final boolean stripesOn;
+    /** Corner radius in dp, 0 to 16. */
     public final int radius;
-    private final Map<Layout.Widget, Boolean> shown;
+    public final WallpaperKind wallpaper;
+    /** Darkening over the wallpaper in percent, 0 to 80. */
+    public final int wallpaperDim;
+    /** Content URI of the user's image. Empty unless the wallpaper is CUSTOM. */
+    public final String customWallpaper;
 
-    private Theme(String presetId, String mode, int accent, int secondary, int panelAlpha,
-                  boolean sunOn, boolean stripesOn, int radius, Map<Layout.Widget, Boolean> shown) {
+    private Theme(String presetId, String mode, int accent, int secondary, int panelAlpha, int radius,
+                  WallpaperKind wallpaper, int wallpaperDim, String customWallpaper) {
         this.presetId = presetId;
         this.mode = mode;
         this.accent = accent;
         this.secondary = secondary;
         this.panelAlpha = panelAlpha;
-        this.sunOn = sunOn;
-        this.stripesOn = stripesOn;
         this.radius = radius;
-        this.shown = shown;
+        this.wallpaper = wallpaper;
+        this.wallpaperDim = wallpaperDim;
+        this.customWallpaper = customWallpaper;
     }
 
     public static Theme defaults() {
-        Map<Layout.Widget, Boolean> shown = new EnumMap<>(Layout.Widget.class);
-        for (Layout.Widget w : Layout.Widget.values()) {
-            shown.put(w, Boolean.TRUE);
-        }
         Palette.Preset cobalt = Palette.COBALT;
-        return new Theme(cobalt.id, MODE_DARK, cobalt.accent, cobalt.secondary, 100,
-                cobalt.sun != null, cobalt.horizon != null, 8, shown);
+        return new Theme(cobalt.id, MODE_DARK, cobalt.accent, cobalt.secondary, 100, 8,
+                WallpaperKind.SUNSET, 10, "");
     }
 
     public Palette.Preset preset() {
@@ -58,47 +83,71 @@ public final class Theme {
         return Palette.COBALT;
     }
 
-    public boolean isShown(Layout.Widget w) {
-        return shown.get(w);
+    /** The wallpaper a preset starts with. */
+    static WallpaperKind presetWallpaper(String presetId) {
+        switch (presetId) {
+            case "signal":
+            case "ops":
+                return WallpaperKind.GRID;
+            case "voltage":
+                return WallpaperKind.AURORA;
+            case "ember":
+                return WallpaperKind.HALFTONE;
+            case "neon":
+                return WallpaperKind.STRIPES;
+            case "paper":
+                return WallpaperKind.PLAIN;
+            default:
+                return WallpaperKind.SUNSET;
+        }
     }
 
-    public Theme withPreset(Palette.Preset preset) {
-        return new Theme(preset.id, mode, preset.accent, preset.secondary, panelAlpha,
-                preset.sun != null, preset.horizon != null, radius, shown);
+    /** Choosing a preset also sets its wallpaper, and takes its accent and secondary colour. */
+    public Theme withPreset(Palette.Preset p) {
+        return new Theme(p.id, mode, p.accent, p.secondary, panelAlpha, radius,
+                presetWallpaper(p.id), wallpaperDim, customWallpaper);
     }
 
     public Theme withMode(String newMode) {
-        return copy().mode(newMode).build();
+        return new Theme(presetId, newMode, accent, secondary, panelAlpha, radius,
+                wallpaper, wallpaperDim, customWallpaper);
     }
 
     public Theme withAccent(int newAccent) {
-        return copy().accent(newAccent).build();
+        return new Theme(presetId, mode, newAccent, secondary, panelAlpha, radius,
+                wallpaper, wallpaperDim, customWallpaper);
     }
 
     public Theme withSecondary(int newSecondary) {
-        return copy().secondary(newSecondary).build();
+        return new Theme(presetId, mode, accent, newSecondary, panelAlpha, radius,
+                wallpaper, wallpaperDim, customWallpaper);
     }
 
     public Theme withPanelAlpha(int alpha) {
-        return copy().panelAlpha(clamp(alpha, 50, 100)).build();
-    }
-
-    public Theme withSun(boolean on) {
-        return copy().sun(on).build();
-    }
-
-    public Theme withStripes(boolean on) {
-        return copy().stripes(on).build();
+        return new Theme(presetId, mode, accent, secondary, clamp(alpha, 50, 100), radius,
+                wallpaper, wallpaperDim, customWallpaper);
     }
 
     public Theme withRadius(int r) {
-        return copy().radius(clamp(r, 0, 16)).build();
+        return new Theme(presetId, mode, accent, secondary, panelAlpha, clamp(r, 0, 16),
+                wallpaper, wallpaperDim, customWallpaper);
     }
 
-    public Theme withShown(Layout.Widget w, boolean on) {
-        Map<Layout.Widget, Boolean> next = new EnumMap<>(shown);
-        next.put(w, on);
-        return new Theme(presetId, mode, accent, secondary, panelAlpha, sunOn, stripesOn, radius, next);
+    /** Picks a built-in wallpaper. Choosing CUSTOM keeps the current image, if any. */
+    public Theme withWallpaper(WallpaperKind kind) {
+        return new Theme(presetId, mode, accent, secondary, panelAlpha, radius,
+                kind, wallpaperDim, customWallpaper);
+    }
+
+    public Theme withWallpaperDim(int dim) {
+        return new Theme(presetId, mode, accent, secondary, panelAlpha, radius,
+                wallpaper, clamp(dim, 0, 80), customWallpaper);
+    }
+
+    /** Sets a user image and switches the wallpaper to it. */
+    public Theme withCustomWallpaper(String uri) {
+        return new Theme(presetId, mode, accent, secondary, panelAlpha, radius,
+                WallpaperKind.CUSTOM, wallpaperDim, uri == null ? "" : uri);
     }
 
     /** Stores the theme as flat key and value pairs. */
@@ -106,15 +155,13 @@ public final class Theme {
         Map<String, String> out = new HashMap<>();
         out.put("theme.preset", presetId);
         out.put("theme.mode", mode);
-        out.put("theme.accent", hexText(accent));
-        out.put("theme.secondary", hexText(secondary));
+        out.put("theme.accent", ColorSpace.toHex(accent));
+        out.put("theme.secondary", ColorSpace.toHex(secondary));
         out.put("theme.panelAlpha", Integer.toString(panelAlpha));
-        out.put("theme.sun", Boolean.toString(sunOn));
-        out.put("theme.stripes", Boolean.toString(stripesOn));
         out.put("theme.radius", Integer.toString(radius));
-        for (Layout.Widget w : Layout.Widget.values()) {
-            out.put("show." + w.name(), Boolean.toString(shown.get(w)));
-        }
+        out.put("wall.kind", wallpaper.id);
+        out.put("wall.dim", Integer.toString(wallpaperDim));
+        out.put("wall.uri", customWallpaper);
         return out;
     }
 
@@ -126,10 +173,13 @@ public final class Theme {
         if (!MODE_DARK.equals(mode) && !MODE_LIGHT.equals(mode) && !MODE_SYSTEM.equals(mode)) {
             mode = d.mode;
         }
-        Map<Layout.Widget, Boolean> shown = new EnumMap<>(Layout.Widget.class);
-        for (Layout.Widget w : Layout.Widget.values()) {
-            String v = in.get("show." + w.name());
-            shown.put(w, v == null ? Boolean.TRUE : Boolean.valueOf(v));
+        WallpaperKind kind = WallpaperKind.byId(in.get("wall.kind"));
+        if (kind == null) {
+            kind = presetWallpaper(preset.id);
+        }
+        String uri = in.get("wall.uri");
+        if (kind == WallpaperKind.CUSTOM && (uri == null || uri.isEmpty())) {
+            kind = WallpaperKind.SUNSET;
         }
         return new Theme(
                 preset.id,
@@ -137,14 +187,10 @@ public final class Theme {
                 parseHex(in.get("theme.accent"), preset.accent),
                 parseHex(in.get("theme.secondary"), preset.secondary),
                 clamp(parseInt(in.get("theme.panelAlpha"), 100), 50, 100),
-                parseBool(in.get("theme.sun"), preset.sun != null),
-                parseBool(in.get("theme.stripes"), preset.horizon != null),
                 clamp(parseInt(in.get("theme.radius"), 8), 0, 16),
-                shown);
-    }
-
-    private Builder copy() {
-        return new Builder(this);
+                kind,
+                clamp(parseInt(in.get("wall.dim"), 10), 0, 80),
+                uri == null ? "" : uri);
     }
 
     private static Palette.Preset presetById(String id) {
@@ -167,65 +213,12 @@ public final class Theme {
         }
     }
 
-    private static boolean parseBool(String text, boolean fallback) {
-        if ("true".equals(text)) {
-            return true;
-        }
-        if ("false".equals(text)) {
-            return false;
-        }
-        return fallback;
-    }
-
     private static int parseHex(String text, int fallback) {
-        if (text == null || !text.matches("#[0-9a-fA-F]{6}")) {
-            return fallback;
-        }
-        return Integer.parseInt(text.substring(1), 16);
-    }
-
-    static String hexText(int rgb) {
-        return String.format("#%06x", rgb & 0xffffff);
+        int v = ColorSpace.parseHex(text);
+        return v < 0 ? fallback : v;
     }
 
     private static int clamp(int v, int lo, int hi) {
         return Math.max(lo, Math.min(hi, v));
-    }
-
-    /** Mutable copy used by the with* methods, so each one only changes its own field. */
-    private static final class Builder {
-        private String presetId;
-        private String mode;
-        private int accent;
-        private int secondary;
-        private int panelAlpha;
-        private boolean sunOn;
-        private boolean stripesOn;
-        private int radius;
-        private final Map<Layout.Widget, Boolean> shown;
-
-        Builder(Theme t) {
-            presetId = t.presetId;
-            mode = t.mode;
-            accent = t.accent;
-            secondary = t.secondary;
-            panelAlpha = t.panelAlpha;
-            sunOn = t.sunOn;
-            stripesOn = t.stripesOn;
-            radius = t.radius;
-            shown = new EnumMap<>(t.shown);
-        }
-
-        Builder mode(String v) { mode = v; return this; }
-        Builder accent(int v) { accent = v; return this; }
-        Builder secondary(int v) { secondary = v; return this; }
-        Builder panelAlpha(int v) { panelAlpha = v; return this; }
-        Builder sun(boolean v) { sunOn = v; return this; }
-        Builder stripes(boolean v) { stripesOn = v; return this; }
-        Builder radius(int v) { radius = v; return this; }
-
-        Theme build() {
-            return new Theme(presetId, mode, accent, secondary, panelAlpha, sunOn, stripesOn, radius, shown);
-        }
     }
 }

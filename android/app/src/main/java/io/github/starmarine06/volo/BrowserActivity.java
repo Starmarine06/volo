@@ -1,8 +1,11 @@
 package io.github.starmarine06.volo;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -31,6 +34,8 @@ import java.util.List;
  */
 public final class BrowserActivity extends Activity {
 
+    private static final int REQUEST_IMAGE = 42;
+
     // One engine per process. Sessions survive configuration changes because the runtime does.
     private static GeckoRuntime runtime;
 
@@ -58,6 +63,10 @@ public final class BrowserActivity extends Activity {
     private BrowserDb db;
     private Theme theme;
     private Layout layout;
+    private SearchEngines.Engine engine;
+    private Bitmap wallpaperImage;
+    private String loadedWallpaper = "";
+    private CustomiseDialog.ImagePicked pendingImage;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -68,6 +77,8 @@ public final class BrowserActivity extends Activity {
         db = new BrowserDb(this);
         theme = Settings.loadTheme(this);
         layout = Settings.loadLayout(this);
+        engine = Settings.loadSearchEngine(this);
+        loadWallpaperImage();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -136,11 +147,7 @@ public final class BrowserActivity extends Activity {
 
             @Override
             public void openCustomise() {
-                CustomiseDialog.show(BrowserActivity.this, theme, updated -> {
-                    theme = updated;
-                    home.setTheme(theme);
-                    Settings.save(BrowserActivity.this, theme, layout);
-                });
+                openCustomiseSheet();
             }
 
             @Override
@@ -148,9 +155,16 @@ public final class BrowserActivity extends Activity {
                 asleep.removeIf(item -> item.url.equals(url));
                 openTab(url);
             }
+
+            @Override
+            public void engineChosen(SearchEngines.Engine chosen) {
+                chooseEngine(chosen);
+            }
         });
         home.setTheme(theme);
         home.setLayout(layout);
+        home.setEngine(engine);
+        home.setWallpaperImage(wallpaperImage);
         content.addView(home, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -195,6 +209,79 @@ public final class BrowserActivity extends Activity {
         super.onDestroy();
     }
 
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_IMAGE || pendingImage == null) {
+            return;
+        }
+        CustomiseDialog.ImagePicked callback = pendingImage;
+        pendingImage = null;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException e) {
+            // Some providers grant no persistable access. The image still works until the app restarts.
+        }
+        callback.picked(uri.toString());
+    }
+
+    // ---- customise, engine and wallpaper ----------------------------------
+
+    private void openCustomiseSheet() {
+        CustomiseDialog.show(this, theme, new CustomiseDialog.Host() {
+            @Override
+            public void themeChanged(Theme updated) {
+                applyTheme(updated);
+            }
+
+            @Override
+            public void engineChosen(SearchEngines.Engine chosen) {
+                chooseEngine(chosen);
+            }
+
+            @Override
+            public void pickWallpaperImage(CustomiseDialog.ImagePicked callback) {
+                pendingImage = callback;
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                pick.addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType("image/*");
+                startActivityForResult(pick, REQUEST_IMAGE);
+            }
+        });
+    }
+
+    private void applyTheme(Theme updated) {
+        theme = updated;
+        loadWallpaperImage();
+        home.setTheme(theme);
+        home.setWallpaperImage(wallpaperImage);
+        Settings.save(this, theme, layout);
+    }
+
+    private void chooseEngine(SearchEngines.Engine chosen) {
+        engine = chosen;
+        Settings.saveSearchEngine(this, chosen);
+        home.setEngine(chosen);
+    }
+
+    /** Decodes the user's wallpaper image when it changes. Built-in wallpapers need no image. */
+    private void loadWallpaperImage() {
+        if (theme == null || theme.wallpaper != Theme.WallpaperKind.CUSTOM) {
+            wallpaperImage = null;
+            loadedWallpaper = "";
+            return;
+        }
+        if (theme.customWallpaper.equals(loadedWallpaper) && wallpaperImage != null) {
+            return;
+        }
+        wallpaperImage = Wallpaper.decode(getContentResolver(), Uri.parse(theme.customWallpaper), 1600);
+        loadedWallpaper = theme.customWallpaper;
+    }
+
     // ---- tabs -------------------------------------------------------------
 
     private void openTab(String url) {
@@ -217,7 +304,7 @@ public final class BrowserActivity extends Activity {
         if (blank) {
             geckoView.releaseSession();
             geckoView.setVisibility(View.GONE);
-            home.setData(db.topSites(6), db.bookmarks(), asleep);
+            home.setData(db.bookmarks(), asleep);
             home.setVisibility(View.VISIBLE);
             home.startClock();
         } else {
@@ -257,7 +344,7 @@ public final class BrowserActivity extends Activity {
     }
 
     private void navigate(String typed) {
-        String target = Destinations.resolve(typed);
+        String target = Destinations.resolve(typed, engine.template);
         if (target == null) {
             return;
         }

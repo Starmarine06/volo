@@ -2,7 +2,7 @@ plugins {
     id("com.android.application")
 }
 
-// App identity.
+// Working name Volo. Change this id if the public name changes.
 val appId = "io.github.starmarine06.volo"
 
 // GeckoView 162 needs compile SDK 37. Target stays at 36, which is what Play requires for new apps.

@@ -17,7 +17,6 @@ public class PaletteTest {
         // The darkened bottom uses the preset horizon and ground, not derived colours.
         assertEquals(0x0b1e62, c.horizon);
         assertEquals(0x1b3f8f, c.ground);
-        assertEquals(0xfffbd6, c.sun);
     }
 
     @Test

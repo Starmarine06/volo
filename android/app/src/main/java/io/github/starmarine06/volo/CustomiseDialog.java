@@ -2,31 +2,42 @@ package io.github.starmarine06.volo;
 
 import android.app.AlertDialog;
 import android.content.Context;
-import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.CheckBox;
-import android.widget.CompoundButton;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
-/** The Customise sheet: preset, mode, accent, sun and stripes, panel opacity, radius, and widget switches. */
+
+/**
+ * The Customise sheet: preset, mode, accent and secondary colour, wallpaper and its dimming, panel opacity,
+ * corner radius, and the search engine. Widgets are added and removed from the home page itself.
+ */
 final class CustomiseDialog {
 
-    interface Listener {
+    /** What the sheet asks the browser to do. */
+    interface Host {
         void themeChanged(Theme theme);
+        void engineChosen(SearchEngines.Engine engine);
+        /** Opens the system image picker. The callback gets the chosen content URI. */
+        void pickWallpaperImage(ImagePicked callback);
     }
 
-    // Accent choices: the design's gold and cyan first, then the other presets' accents.
-    private static final int[] ACCENTS = {0xffd23f, 0x5ce1ff, 0xc6ff3d, 0xff6b3d, 0xff3ea5, 0x7c5cff};
+    interface ImagePicked {
+        void picked(String uri);
+    }
+
+    // Quick accent choices: the design's gold and cyan first, then the other presets' accents.
+    private static final int[] QUICK_COLOURS = {0xffd23f, 0x5ce1ff, 0xc6ff3d, 0xff6b3d, 0xff3ea5, 0x7c5cff};
 
     private CustomiseDialog() {}
 
-    static void show(Context context, Theme start, Listener listener) {
+    static void show(Context context, Theme start, Host host) {
         final Theme[] current = {start};
         final float density = context.getResources().getDisplayMetrics().density;
 
@@ -34,54 +45,72 @@ final class CustomiseDialog {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(density, 20), dp(density, 8), dp(density, 20), dp(density, 8));
 
-        // Presets
+        // Preset
         box.addView(heading(context, density, "Preset"));
-        LinearLayout presets = row(context, density);
+        LinearLayout presets = row(context);
         for (Palette.Preset p : Palette.PRESETS) {
-            presets.addView(choice(context, density, p.name, () -> {
+            Button b = choice(context, density, p.name, () -> {
                 current[0] = current[0].withPreset(p);
-                listener.themeChanged(current[0]);
-            }));
+                host.themeChanged(current[0]);
+            });
+            presets.addView(b);
         }
         box.addView(scrollRow(context, presets));
 
         // Mode
         box.addView(heading(context, density, "Mode"));
-        LinearLayout modes = row(context, density);
-        modes.addView(choice(context, density, "Dark", () -> set(listener, current, current[0].withMode(Theme.MODE_DARK))));
-        modes.addView(choice(context, density, "Light", () -> set(listener, current, current[0].withMode(Theme.MODE_LIGHT))));
-        modes.addView(choice(context, density, "System", () -> set(listener, current, current[0].withMode(Theme.MODE_SYSTEM))));
+        LinearLayout modes = row(context);
+        modes.addView(choice(context, density, "Dark", () -> set(host, current, current[0].withMode(Theme.MODE_DARK))));
+        modes.addView(choice(context, density, "Light", () -> set(host, current, current[0].withMode(Theme.MODE_LIGHT))));
+        modes.addView(choice(context, density, "System", () -> set(host, current, current[0].withMode(Theme.MODE_SYSTEM))));
         box.addView(modes);
 
-        // Accent swatches
-        box.addView(heading(context, density, "Accent"));
-        LinearLayout swatches = row(context, density);
-        for (int colour : ACCENTS) {
-            swatches.addView(swatch(context, density, colour,
-                    () -> set(listener, current, current[0].withAccent(colour))));
-        }
-        box.addView(swatches);
+        // Colours
+        box.addView(heading(context, density, "Accent colour"));
+        box.addView(colourRow(context, density, host, current, true));
+        box.addView(heading(context, density, "Secondary colour"));
+        box.addView(colourRow(context, density, host, current, false));
 
         // Wallpaper
         box.addView(heading(context, density, "Wallpaper"));
-        box.addView(check(context, "Sun in the sky", current[0].sunOn,
-                on -> set(listener, current, current[0].withSun(on))));
-        box.addView(check(context, "Dark stripes at the bottom", current[0].stripesOn,
-                on -> set(listener, current, current[0].withStripes(on))));
+        LinearLayout walls = row(context);
+        for (Theme.WallpaperKind kind : Theme.WallpaperKind.values()) {
+            if (kind == Theme.WallpaperKind.CUSTOM) {
+                continue;
+            }
+            Button b = choice(context, density, kind.label, () -> set(host, current, current[0].withWallpaper(kind)));
+            walls.addView(b);
+        }
+        Button image = choice(context, density, Theme.WallpaperKind.CUSTOM.label, () ->
+                host.pickWallpaperImage(uri -> set(host, current, current[0].withCustomWallpaper(uri))));
+        walls.addView(image);
+        box.addView(scrollRow(context, walls));
+        box.addView(slider(context, density, "Dim the wallpaper", 0, 80, current[0].wallpaperDim,
+                v -> set(host, current, current[0].withWallpaperDim(v))));
 
         // Panels
         box.addView(heading(context, density, "Panels"));
         box.addView(slider(context, density, "Panel opacity", 50, 100, current[0].panelAlpha,
-                v -> set(listener, current, current[0].withPanelAlpha(v))));
+                v -> set(host, current, current[0].withPanelAlpha(v))));
         box.addView(slider(context, density, "Corner radius", 0, 16, current[0].radius,
-                v -> set(listener, current, current[0].withRadius(v))));
+                v -> set(host, current, current[0].withRadius(v))));
 
-        // Widgets
-        box.addView(heading(context, density, "Show on home"));
-        for (Layout.Widget w : Layout.Widget.values()) {
-            box.addView(check(context, w.label, current[0].isShown(w),
-                    on -> set(listener, current, current[0].withShown(w, on))));
+        // Search engine
+        box.addView(heading(context, density, "Search engine"));
+        LinearLayout engines = row(context);
+        for (SearchEngines.Engine e : SearchEngines.ALL) {
+            Button b = choice(context, density, e.name, () -> {
+                host.engineChosen(e);
+            });
+            engines.addView(b);
         }
+        box.addView(scrollRow(context, engines));
+
+        TextView note = new TextView(context);
+        note.setText("Add, remove, move and resize widgets with Edit layout on the home page.");
+        note.setTextSize(12);
+        note.setPadding(0, dp(density, 12), 0, 0);
+        box.addView(note);
 
         ScrollView scroll = new ScrollView(context);
         scroll.addView(box);
@@ -92,19 +121,35 @@ final class CustomiseDialog {
                 .show();
     }
 
-    private static void set(Listener listener, Theme[] current, Theme next) {
+    private static void set(Host host, Theme[] current, Theme next) {
         current[0] = next;
-        listener.themeChanged(next);
+        host.themeChanged(next);
+    }
+
+    /** Accent or secondary: quick swatches, plus a full colour picker. */
+    private static View colourRow(Context context, float density, Host host, Theme[] current, boolean accent) {
+        LinearLayout column = new LinearLayout(context);
+        column.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout swatches = row(context);
+        for (int colour : QUICK_COLOURS) {
+            swatches.addView(swatch(context, density, colour, () -> {
+                set(host, current, accent ? current[0].withAccent(colour) : current[0].withSecondary(colour));
+            }));
+        }
+        column.addView(scrollRow(context, swatches));
+        Button custom = choice(context, density, "Pick a colour", () -> {
+            int start = accent ? current[0].accent : current[0].secondary;
+            ColorPicker.show(context, accent ? "Accent colour" : "Secondary colour", start, rgb ->
+                    set(host, current, accent ? current[0].withAccent(rgb) : current[0].withSecondary(rgb)));
+        });
+        column.addView(custom);
+        return column;
     }
 
     // ---- small controls ----------------------------------------------------
 
     private interface Action {
         void run();
-    }
-
-    private interface BoolAction {
-        void run(boolean value);
     }
 
     private interface IntAction {
@@ -120,15 +165,16 @@ final class CustomiseDialog {
         return t;
     }
 
-    private static LinearLayout row(Context context, float density) {
+    private static LinearLayout row(Context context) {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
         return row;
     }
 
-    /** Wraps a row so a long list of presets scrolls sideways instead of wrapping off-screen. */
+    /** Lets a long row of choices scroll sideways instead of running off the sheet. */
     private static View scrollRow(Context context, LinearLayout row) {
-        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(context);
+        HorizontalScrollView scroll = new HorizontalScrollView(context);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.addView(row);
         return scroll;
@@ -159,18 +205,11 @@ final class CustomiseDialog {
         return v;
     }
 
-    private static CheckBox check(Context context, String label, boolean on, BoolAction action) {
-        CheckBox c = new CheckBox(context);
-        c.setText(label);
-        c.setChecked(on);
-        c.setOnCheckedChangeListener((CompoundButton b, boolean checked) -> action.run(checked));
-        return c;
-    }
-
     private static LinearLayout slider(Context context, float density, String label, int min, int max,
                                        int value, IntAction action) {
         LinearLayout box = new LinearLayout(context);
         box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(density, 6), 0, 0);
         TextView caption = new TextView(context);
         caption.setText(label + ": " + value);
         box.addView(caption);

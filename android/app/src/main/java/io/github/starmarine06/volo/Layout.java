@@ -1,26 +1,30 @@
 package io.github.starmarine06.volo;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /**
- * Where each home widget sits. Positions are fractions of the stage, so a layout fits any window.
- * Same model as the desktop home page (defaultLayout, snap, clampPx, normaliseLayout in src/home.html).
+ * Which home widgets are on the page and where. Positions are fractions of the stage, so a layout fits
+ * any window. Widgets can be added and removed; only the ones present are stored.
  */
 public final class Layout {
 
     public static final int COLS = 12;
     public static final int ROWS = 24;
     private static final double MIN_FRACTION = 0.01;
+    private static final String SET_MARKER = "layout.set";
 
     public enum Widget {
-        //            label          minW minH  col row  w  h   (default cell on the 12 x 24 grid)
+        //            label            minW minH  col row  cols rows   (default cell on the 12 x 24 grid)
         CLOCK("Clock", 220, 110, 3, 1, 6, 5),
         SEARCH("Search", 260, 84, 3, 7, 6, 3),
-        TOP_SITES("Top sites", 300, 150, 2, 11, 8, 9),
-        ASLEEP("Asleep tabs", 260, 96, 2, 21, 3, 3),
-        BOOKMARKS("Bookmarks", 260, 72, 6, 21, 4, 3);
+        BOOKMARKS("Bookmarks", 260, 120, 2, 11, 8, 9),
+        ASLEEP("Asleep tabs", 260, 96, 2, 21, 8, 3);
 
         public final String label;
         public final int minW;
@@ -66,7 +70,8 @@ public final class Layout {
 
         @Override
         public int hashCode() {
-            return Double.hashCode(x) * 31 * 31 + Double.hashCode(y) * 31 + Double.hashCode(w) * 31 + Double.hashCode(h);
+            return Double.hashCode(x) * 31 * 31 * 31 + Double.hashCode(y) * 31 * 31
+                    + Double.hashCode(w) * 31 + Double.hashCode(h);
         }
 
         @Override
@@ -83,38 +88,109 @@ public final class Layout {
         this.rects = rects;
     }
 
+    /** The starting page: clock, search, bookmarks and asleep tabs, each at its default cell. */
     public static Layout defaults() {
         Map<Widget, Rect> rects = new EnumMap<>(Widget.class);
         for (Widget w : Widget.values()) {
-            rects.put(w, new Rect((double) w.col / COLS, (double) w.row / ROWS,
-                    (double) w.cols / COLS, (double) w.rows / ROWS));
+            rects.put(w, defaultRect(w));
         }
         return new Layout(true, rects);
+    }
+
+    private static Rect defaultRect(Widget w) {
+        return new Rect((double) w.col / COLS, (double) w.row / ROWS, (double) w.cols / COLS, (double) w.rows / ROWS);
     }
 
     public boolean isSnapToGrid() {
         return snapToGrid;
     }
 
+    public boolean isPresent(Widget w) {
+        return rects.containsKey(w);
+    }
+
+    /** Rectangle of a widget that is on the page, or null when it has been removed. */
     public Rect get(Widget w) {
         return rects.get(w);
     }
 
+    /** Widgets on the page, in their fixed order. */
+    public List<Widget> present() {
+        List<Widget> out = new ArrayList<>();
+        for (Widget w : Widget.values()) {
+            if (rects.containsKey(w)) {
+                out.add(w);
+            }
+        }
+        return out;
+    }
+
     public Layout withMode(boolean grid) {
         Map<Widget, Rect> next = new EnumMap<>(Widget.class);
-        for (Widget w : Widget.values()) {
-            Rect r = rects.get(w);
-            next.put(w, grid ? snap(r) : r);
+        for (Map.Entry<Widget, Rect> e : rects.entrySet()) {
+            next.put(e.getKey(), grid ? snap(e.getValue()) : e.getValue());
         }
         return new Layout(grid, next);
     }
 
-    /** A copy with one widget moved or resized. The rectangle is snapped in grid mode and kept on the stage. */
+    /** A copy with one widget moved or resized. Ignored when the widget is not on the page. */
     public Layout with(Widget w, Rect r) {
+        if (!rects.containsKey(w)) {
+            return this;
+        }
         Map<Widget, Rect> next = new EnumMap<>(rects);
-        Rect fitted = clamp(snapToGrid ? snap(r) : r);
-        next.put(w, fitted);
+        next.put(w, clamp(snapToGrid ? snap(r) : r));
         return new Layout(snapToGrid, next);
+    }
+
+    /** A copy with the widget added at the first free spot, or at its default cell if the page is full. */
+    public Layout add(Widget w) {
+        if (rects.containsKey(w)) {
+            return this;
+        }
+        Map<Widget, Rect> next = new EnumMap<>(rects);
+        next.put(w, snapToGrid ? freeSpot(w, rects.values()) : defaultRect(w));
+        return new Layout(snapToGrid, next);
+    }
+
+    public Layout remove(Widget w) {
+        if (!rects.containsKey(w)) {
+            return this;
+        }
+        Map<Widget, Rect> next = new EnumMap<>(rects);
+        next.remove(w);
+        return new Layout(snapToGrid, next);
+    }
+
+    /**
+     * Scans the grid from the top left for a cell block of the widget's default size that overlaps nothing.
+     * Falls back to the widget's default cell when there is no room.
+     */
+    public static Rect freeSpot(Widget w, Collection<Rect> taken) {
+        int cw = w.cols;
+        int ch = w.rows;
+        for (int y = 0; y + ch <= ROWS; y++) {
+            for (int x = 0; x + cw <= COLS; x++) {
+                if (!overlapsAny(x, y, cw, ch, taken)) {
+                    return new Rect((double) x / COLS, (double) y / ROWS, (double) cw / COLS, (double) ch / ROWS);
+                }
+            }
+        }
+        return defaultRect(w);
+    }
+
+    private static boolean overlapsAny(int x, int y, int w, int h, Collection<Rect> taken) {
+        for (Rect r : taken) {
+            int rx = (int) Math.round(r.x * COLS);
+            int ry = (int) Math.round(r.y * ROWS);
+            int rw = (int) Math.round(r.w * COLS);
+            int rh = (int) Math.round(r.h * ROWS);
+            boolean apart = x + w <= rx || rx + rw <= x || y + h <= ry || ry + rh <= y;
+            if (!apart) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Keeps the rectangle inside the stage with a minimum size. Returns fractions. */
@@ -134,9 +210,8 @@ public final class Layout {
     }
 
     /**
-     * Pixel rectangle for a widget on a stage of the given size. It is clamped to the stage and never
-     * shrinks below the widget's minimum, or below the stage when the window is smaller than that minimum.
-     * Returns {x, y, w, h} in pixels.
+     * Pixel rectangle for a widget on a stage of the given size, clamped to the stage and never below
+     * the widget's minimum (or below the stage when the window is smaller). Returns {x, y, w, h}.
      */
     public static double[] clampPx(Widget widget, double x, double y, double w, double h,
                                    double stageW, double stageH) {
@@ -147,24 +222,34 @@ public final class Layout {
         return new double[] {clampD(x, 0, stageW - outW), clampD(y, 0, stageH - outH), outW, outH};
     }
 
-    /** Stores as one "x,y,w,h" string per widget, plus the placement mode. */
+    /** Stores the layout as flat pairs. Only widgets on the page get a key. */
     public Map<String, String> encode() {
-        Map<String, String> out = new java.util.HashMap<>();
+        Map<String, String> out = new HashMap<>();
+        out.put(SET_MARKER, "1");
         out.put("layout.mode", snapToGrid ? "grid" : "free");
-        for (Widget w : Widget.values()) {
-            out.put("widget." + w.name(), rects.get(w).toString());
+        for (Map.Entry<Widget, Rect> e : rects.entrySet()) {
+            out.put("widget." + e.getKey().name(), e.getValue().toString());
         }
         return out;
     }
 
-    /** Reads what encode() wrote. Anything missing or malformed falls back to the default for that widget. */
+    /**
+     * Reads what encode() wrote. With no saved layout the default page is used. A widget whose stored
+     * rectangle is malformed is put back at its default cell; a widget with no key is off the page.
+     */
     public static Layout decode(Map<String, String> in) {
-        Layout base = defaults();
+        if (!"1".equals(in.get(SET_MARKER))) {
+            return defaults();
+        }
         boolean grid = !"free".equals(in.get("layout.mode"));
         Map<Widget, Rect> rects = new EnumMap<>(Widget.class);
         for (Widget w : Widget.values()) {
-            Rect parsed = parse(in.get("widget." + w.name()));
-            Rect r = parsed != null ? clamp(parsed) : base.rects.get(w);
+            String key = "widget." + w.name();
+            if (!in.containsKey(key)) {
+                continue;
+            }
+            Rect parsed = parse(in.get(key));
+            Rect r = parsed != null ? clamp(parsed) : defaultRect(w);
             rects.put(w, grid ? snap(r) : r);
         }
         return new Layout(grid, rects);

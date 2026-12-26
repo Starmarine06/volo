@@ -1,12 +1,15 @@
 package io.github.starmarine06.volo;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -16,11 +19,10 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.GridLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.HorizontalScrollView;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -32,22 +34,24 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * The new-tab home page. Widgets sit at positions from the saved Layout and can be dragged and
+ * The new-tab home page. Widgets are placed from the saved Layout and can be added, removed, dragged and
  * resized in edit mode. Colours and wallpaper come from the Theme. Built as native views, not a web page.
  */
 final class HomeView extends FrameLayout {
 
     /** What the home page asks the browser to do. */
     interface Host {
-        /** Opens a typed address or search in the current tab. */
+        /** Opens a typed address or search in the current tab, using the current engine. */
         void navigate(String typedOrUrl);
-        /** Opens the Customise dialog. */
+        /** Opens the Customise sheet. */
         void openCustomise();
-        /** Asleep tab tapped: wake it in a new tab. */
+        /** A sleeping tab was tapped: wake it in a new tab. */
         void wake(String url);
+        /** The user picked a search engine on the home page. */
+        void engineChosen(SearchEngines.Engine engine);
     }
 
-    /** A site, bookmark or sleeping tab. */
+    /** A bookmark or a sleeping tab. */
     static final class Item {
         final String url;
         final String title;
@@ -58,13 +62,9 @@ final class HomeView extends FrameLayout {
         }
     }
 
-    // Mark colours from the design's top-sites tiles.
-    private static final int[] MARKS = {0xff4d6d, 0x4cc9f0, 0xf9c74f, 0x90be6d, 0xb185db, 0xf3722c};
-
     private static final int INSET_DP = 24;
     private static final int HEADER_DP = 52;
     private static final int GRIP_DP = 16;
-    private static final int MAX_TILES = 6;
     private static final int MAX_BOOKMARKS = 12;
 
     private final Host host;
@@ -76,17 +76,18 @@ final class HomeView extends FrameLayout {
 
     private Theme theme = Theme.defaults();
     private Layout layout = Layout.defaults();
+    private SearchEngines.Engine engine = SearchEngines.DUCKDUCKGO;
     private Palette.Colors colors;
+    private Bitmap wallpaperImage;
     private boolean editing;
 
-    private List<Item> topSites = new ArrayList<>();
     private List<Item> bookmarks = new ArrayList<>();
     private List<Item> asleep = new ArrayList<>();
 
     private TextView timeView;
     private TextView dateView;
     private EditText searchField;
-    private LinearLayout tileGrid;
+    private Button engineButton;
     private LinearLayout asleepRow;
     private TextView asleepTitle;
     private LinearLayout bookmarkList;
@@ -126,17 +127,29 @@ final class HomeView extends FrameLayout {
 
     void setLayout(Layout l) {
         layout = l;
+        refreshVisibility();
         placeAll();
     }
 
-    void setData(List<Item> sites, List<Item> marks, List<Item> sleeping) {
-        topSites = sites;
+    void setEngine(SearchEngines.Engine e) {
+        engine = e;
+        if (engineButton != null) {
+            engineButton.setText(e.name);
+            searchField.setHint("Search " + e.name + " or enter address");
+        }
+    }
+
+    /** The decoded user image for the CUSTOM wallpaper. Null when there is none. */
+    void setWallpaperImage(Bitmap image) {
+        wallpaperImage = image;
+        applyTheme();
+    }
+
+    void setData(List<Item> marks, List<Item> sleeping) {
         bookmarks = marks;
         asleep = sleeping;
-        fillTiles();
         fillAsleep();
         fillBookmarks();
-        refreshVisibility();
     }
 
     /** Starts the clock. Call when the page is shown; pair with stopClock(). */
@@ -157,7 +170,6 @@ final class HomeView extends FrameLayout {
         placeAll();
     }
 
-    /** Stage rectangle in view pixels: inset from the edges, below the header row. */
     private int stageLeft() {
         return dp(INSET_DP);
     }
@@ -178,7 +190,7 @@ final class HomeView extends FrameLayout {
         if (getWidth() == 0) {
             return;
         }
-        for (Layout.Widget w : Layout.Widget.values()) {
+        for (Layout.Widget w : layout.present()) {
             place(w, pixelRect(w));
         }
     }
@@ -218,8 +230,7 @@ final class HomeView extends FrameLayout {
         for (Layout.Widget w : Layout.Widget.values()) {
             FrameLayout cell = new FrameLayout(getContext());
             cells.put(w, cell);
-            View body = bodyFor(w);
-            cell.addView(body, new FrameLayout.LayoutParams(
+            cell.addView(bodyFor(w), new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             addView(cell, new LayoutParams(0, 0));
         }
@@ -231,12 +242,10 @@ final class HomeView extends FrameLayout {
                 return clockBody();
             case SEARCH:
                 return searchBody();
-            case TOP_SITES:
-                return topSitesBody();
-            case ASLEEP:
-                return asleepBody();
             case BOOKMARKS:
                 return bookmarksBody();
+            case ASLEEP:
+                return asleepBody();
             default:
                 throw new IllegalStateException(w.name());
         }
@@ -260,11 +269,10 @@ final class HomeView extends FrameLayout {
         row.setGravity(Gravity.CENTER_VERTICAL);
         searchField = new EditText(getContext());
         searchField.setSingleLine(true);
-        searchField.setHint("Search or enter address");
         searchField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         searchField.setImeOptions(EditorInfo.IME_ACTION_GO);
         searchField.setBackground(null);
-        searchField.setPadding(dp(14), 0, dp(14), 0);
+        searchField.setPadding(dp(14), 0, dp(8), 0);
         searchField.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
                 host.navigate(searchField.getText().toString());
@@ -273,18 +281,50 @@ final class HomeView extends FrameLayout {
             return false;
         });
         row.addView(searchField, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        engineButton = new Button(getContext());
+        engineButton.setAllCaps(false);
+        engineButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        engineButton.setSingleLine(true);
+        engineButton.setEllipsize(TextUtils.TruncateAt.END);
+        engineButton.setMaxWidth(dp(150));
+        engineButton.setBackground(round(0x00000000, dp(14)));
+        engineButton.setOnClickListener(v -> chooseEngine());
+        row.addView(engineButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return row;
     }
 
-    private View topSitesBody() {
+    /** Quick engine switch from the search bar. */
+    private void chooseEngine() {
+        String[] names = new String[SearchEngines.ALL.length];
+        int checked = 0;
+        for (int i = 0; i < names.length; i++) {
+            names[i] = SearchEngines.ALL[i].name;
+            if (SearchEngines.ALL[i].id.equals(engine.id)) {
+                checked = i;
+            }
+        }
+        new AlertDialog.Builder(getContext())
+                .setTitle("Search with")
+                .setSingleChoiceItems(names, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    host.engineChosen(SearchEngines.ALL[which]);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private View bookmarksBody() {
         LinearLayout box = new LinearLayout(getContext());
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(14), dp(12), dp(14), dp(12));
-        box.addView(sectionTitle("Top sites"), wrap());
-        tileGrid = new LinearLayout(getContext());
-        tileGrid.setOrientation(LinearLayout.VERTICAL);
+        bookmarkTitle = sectionTitle("Bookmarks");
+        box.addView(bookmarkTitle, wrap());
+        bookmarkList = new LinearLayout(getContext());
+        bookmarkList.setOrientation(LinearLayout.VERTICAL);
         ScrollView scroll = new ScrollView(getContext());
-        scroll.addView(tileGrid);
+        scroll.addView(bookmarkList);
         box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         return box;
     }
@@ -305,77 +345,28 @@ final class HomeView extends FrameLayout {
         return box;
     }
 
-    private View bookmarksBody() {
-        LinearLayout box = new LinearLayout(getContext());
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(14), dp(12), dp(14), dp(12));
-        bookmarkTitle = sectionTitle("Bookmarks");
-        box.addView(bookmarkTitle, wrap());
-        bookmarkList = new LinearLayout(getContext());
-        bookmarkList.setOrientation(LinearLayout.VERTICAL);
-        ScrollView scroll = new ScrollView(getContext());
-        scroll.addView(bookmarkList);
-        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        return box;
-    }
-
-    private void fillTiles() {
-        tileGrid.removeAllViews();
-        if (topSites.isEmpty()) {
-            TextView empty = text(13, false);
-            empty.setText("No top sites yet. Sites you visit often appear here as large tiles.");
-            tileGrid.addView(empty, wrap());
+    private void fillAsleep() {
+        if (asleepRow == null) {
             return;
         }
-        GridLayout grid = new GridLayout(getContext());
-        grid.setColumnCount(3);
-        int count = Math.min(MAX_TILES, topSites.size());
-        for (int i = 0; i < count; i++) {
-            Item item = topSites.get(i);
-            LinearLayout tile = new LinearLayout(getContext());
-            tile.setOrientation(LinearLayout.VERTICAL);
-            tile.setGravity(Gravity.CENTER_HORIZONTAL);
-            tile.setPadding(dp(10), dp(10), dp(10), dp(10));
-            TextView mark = new TextView(getContext());
-            mark.setText(initial(item));
-            mark.setGravity(Gravity.CENTER);
-            mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-            mark.setTypeface(null, android.graphics.Typeface.BOLD);
-            mark.setTextColor(0xff0a0f2a);
-            mark.setBackground(round(MARKS[i % MARKS.length], dp(19)));
-            tile.addView(mark, new LinearLayout.LayoutParams(dp(38), dp(38)));
-            TextView name = text(14, true);
-            name.setText(item.title);
-            name.setSingleLine(true);
-            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            name.setGravity(Gravity.CENTER);
-            tile.addView(name, wrap());
-            TextView hostLabel = text(11, false);
-            hostLabel.setText(hostOf(item.url));
-            hostLabel.setSingleLine(true);
-            hostLabel.setGravity(Gravity.CENTER);
-            tile.addView(hostLabel, wrap());
-            tile.setOnClickListener(v -> host.navigate(item.url));
-            GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
-                    GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f));
-            lp.width = 0;
-            grid.addView(tile, lp);
-        }
-        tileGrid.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-    }
-
-    private void fillAsleep() {
         asleepRow.removeAllViews();
+        if (asleep.isEmpty()) {
+            asleepTitle.setText("Asleep tabs");
+            TextView none = text(13, false);
+            none.setText("No sleeping tabs. Long-press a tab to put it to sleep.");
+            asleepRow.addView(none, wrap());
+            return;
+        }
         asleepTitle.setText(asleep.size() + " asleep. Open one to wake it.");
         for (Item item : asleep) {
             TextView chip = text(13, false);
             chip.setText(item.title);
             chip.setSingleLine(true);
-            chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
             chip.setMaxWidth(dp(200));
             chip.setGravity(Gravity.CENTER_VERTICAL);
             chip.setPadding(dp(14), 0, dp(14), 0);
-            chip.setBackground(round(colors.card, dp(17)));
+            chip.setBackground(round(colors == null ? 0xff18295e : colors.card, dp(17)));
             chip.setOnClickListener(v -> host.wake(item.url));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
             lp.setMargins(0, 0, dp(8), 0);
@@ -384,11 +375,14 @@ final class HomeView extends FrameLayout {
     }
 
     private void fillBookmarks() {
+        if (bookmarkList == null) {
+            return;
+        }
         bookmarkList.removeAllViews();
         bookmarkTitle.setText(bookmarks.isEmpty() ? "Bookmarks" : "Bookmarks (" + bookmarks.size() + ")");
         if (bookmarks.isEmpty()) {
             TextView none = text(13, false);
-            none.setText("No bookmarks yet. Press the star in the address bar to save a page.");
+            none.setText("No bookmarks yet. Press Save in the address bar to keep a page.");
             bookmarkList.addView(none, wrap());
             return;
         }
@@ -396,37 +390,34 @@ final class HomeView extends FrameLayout {
             TextView row = text(14, false);
             row.setText(item.title);
             row.setSingleLine(true);
-            row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.setEllipsize(TextUtils.TruncateAt.END);
             row.setPadding(dp(6), dp(8), dp(6), dp(8));
             row.setOnClickListener(v -> host.navigate(item.url));
-            bookmarkList.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            bookmarkList.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
     }
 
-    /** A widget with no data is hidden (asleep), or shown with an empty note (top sites, bookmarks). */
+    /** Shows the cells of widgets on the page, and hides the rest. */
     private void refreshVisibility() {
         for (Layout.Widget w : Layout.Widget.values()) {
-            boolean show = theme.isShown(w);
-            if (w == Layout.Widget.ASLEEP && asleep.isEmpty()) {
-                show = false;
-            }
-            cells.get(w).setVisibility(show ? VISIBLE : GONE);
+            boolean on = layout.isPresent(w);
+            cells.get(w).setVisibility(on ? VISIBLE : GONE);
             View overlay = overlays.get(w);
             if (overlay != null) {
-                overlay.setVisibility(show ? VISIBLE : GONE);
+                overlay.setVisibility(on ? VISIBLE : GONE);
             }
         }
     }
 
-    // ---- header and edit bar ----------------------------------------------
+    // ---- header, edit bar, add and remove ---------------------------------
 
     private void buildHeader() {
         LinearLayout header = new LinearLayout(getContext());
         header.setGravity(Gravity.CENTER_VERTICAL);
         editButton = pill("Edit layout", v -> setEditing(!editing));
-        Button customise = pill("Customise", v -> host.openCustomise());
         header.addView(editButton, wrap());
-        header.addView(customise, wrap());
+        header.addView(pill("Customise", v -> host.openCustomise()), wrap());
         LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.gravity = Gravity.TOP | Gravity.END;
         lp.topMargin = dp(10);
@@ -442,6 +433,7 @@ final class HomeView extends FrameLayout {
         snapButton = pill("Snap grid", v -> setSnap(true));
         editBar.addView(freeButton, wrap());
         editBar.addView(snapButton, wrap());
+        editBar.addView(pill("Add widget", v -> chooseWidgetToAdd()), wrap());
         editBar.addView(pill("Reset layout", v -> resetLayout()), wrap());
         editBar.addView(pill("Done", v -> setEditing(false)), wrap());
         LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -476,8 +468,49 @@ final class HomeView extends FrameLayout {
     private void resetLayout() {
         Settings.resetLayout(getContext());
         layout = Layout.defaults();
-        placeAll();
         save();
+        refreshVisibility();
+        placeAll();
+        refreshEditBar();
+    }
+
+    private void chooseWidgetToAdd() {
+        List<Layout.Widget> missing = new ArrayList<>();
+        for (Layout.Widget w : Layout.Widget.values()) {
+            if (!layout.isPresent(w)) {
+                missing.add(w);
+            }
+        }
+        if (missing.isEmpty()) {
+            new AlertDialog.Builder(getContext())
+                    .setMessage("Every widget is already on the page.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+        String[] labels = new String[missing.size()];
+        for (int i = 0; i < labels.length; i++) {
+            labels[i] = missing.get(i).label;
+        }
+        new AlertDialog.Builder(getContext())
+                .setTitle("Add widget")
+                .setItems(labels, (dialog, which) -> {
+                    layout = layout.add(missing.get(which));
+                    save();
+                    refreshVisibility();
+                    placeAll();
+                    if (!editing) {
+                        setEditing(true);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void removeWidget(Layout.Widget w) {
+        layout = layout.remove(w);
+        save();
+        refreshVisibility();
     }
 
     private void refreshEditBar() {
@@ -485,15 +518,18 @@ final class HomeView extends FrameLayout {
         snapButton.setAlpha(layout.isSnapToGrid() ? 1f : 0.6f);
     }
 
-    /** A transparent layer over each widget that takes the drag, and a grip in the corner that resizes. */
+    /**
+     * In edit mode each widget gets a transparent layer that takes the drag, a grip that resizes it,
+     * and a remove button in the top corner.
+     */
     private void addEditOverlay(Layout.Widget w) {
         if (overlays.containsKey(w)) {
             return;
         }
         FrameLayout cell = cells.get(w);
-        FrameLayout overlay = new FrameLayout(getContext());
-        overlay.setOnTouchListener(new Gesture(w, false));
-        cell.addView(overlay, new FrameLayout.LayoutParams(
+        FrameLayout layer = new FrameLayout(getContext());
+        layer.setOnTouchListener(new Gesture(w, false));
+        cell.addView(layer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         View grip = new View(getContext());
@@ -502,27 +538,48 @@ final class HomeView extends FrameLayout {
         FrameLayout.LayoutParams gp = new FrameLayout.LayoutParams(dp(GRIP_DP), dp(GRIP_DP));
         gp.gravity = Gravity.BOTTOM | Gravity.END;
         cell.addView(grip, gp);
-        overlays.put(w, overlay);
-        overlay.setTag(grip);
+
+        Button remove = new Button(getContext());
+        remove.setText("x");
+        remove.setAllCaps(false);
+        remove.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        remove.setMinWidth(0);
+        remove.setMinimumWidth(0);
+        remove.setMinHeight(0);
+        remove.setMinimumHeight(0);
+        remove.setPadding(dp(8), 0, dp(8), 0);
+        remove.setTextColor(colors == null ? Color.WHITE : colors.text);
+        remove.setBackground(round(colors == null ? 0xff16275a : colors.card, dp(12)));
+        remove.setOnClickListener(v -> removeWidget(w));
+        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(26));
+        rp.gravity = Gravity.TOP | Gravity.END;
+        rp.setMargins(0, dp(6), dp(6), 0);
+        cell.addView(remove, rp);
+
+        overlays.put(w, layer);
+        layer.setTag(new View[] {grip, remove});
     }
 
     private void removeEditOverlay(Layout.Widget w) {
-        View overlay = overlays.remove(w);
-        if (overlay == null) {
+        View layer = overlays.remove(w);
+        if (layer == null) {
             return;
         }
         FrameLayout cell = cells.get(w);
-        Object grip = overlay.getTag();
-        if (grip instanceof View) {
-            cell.removeView((View) grip);
+        Object extras = layer.getTag();
+        if (extras instanceof View[]) {
+            for (View v : (View[]) extras) {
+                cell.removeView(v);
+            }
         }
-        cell.removeView(overlay);
+        cell.removeView(layer);
     }
 
     private GradientDrawable gripDrawable() {
         GradientDrawable d = new GradientDrawable();
         d.setColor(Color.TRANSPARENT);
-        d.setStroke(dp(2), colors.accent);
+        d.setStroke(dp(2), colors == null ? 0xffffd23f : colors.accent);
         return d;
     }
 
@@ -577,7 +634,7 @@ final class HomeView extends FrameLayout {
         boolean dark = Theme.MODE_DARK.equals(theme.mode)
                 || (Theme.MODE_SYSTEM.equals(theme.mode) && isNightMode());
         colors = Palette.derive(theme.preset(), dark, theme.accent, theme.secondary);
-        wallpaper.update(colors, theme.sunOn, theme.stripesOn);
+        wallpaper.update(colors, theme.wallpaper, theme.wallpaperDim, wallpaperImage);
         for (Layout.Widget w : Layout.Widget.values()) {
             styleCell(w);
         }
@@ -588,12 +645,11 @@ final class HomeView extends FrameLayout {
         if (searchField != null) {
             searchField.setTextColor(colors.text);
             searchField.setHintTextColor(colors.dim);
+            engineButton.setTextColor(colors.accentText);
         }
         if (editBar != null) {
             editBar.setBackground(round(colors.card, dp(20)));
         }
-        refreshVisibility();
-        fillTiles();
         fillAsleep();
         fillBookmarks();
     }
@@ -603,7 +659,7 @@ final class HomeView extends FrameLayout {
         return mode == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    /** Panel behind each widget. The clock sits on the wallpaper with no panel, as in the design. */
+    /** Panel behind each widget. The clock sits on the wallpaper with no panel. */
     private void styleCell(Layout.Widget w) {
         FrameLayout cell = cells.get(w);
         if (cell == null || colors == null) {
@@ -621,17 +677,13 @@ final class HomeView extends FrameLayout {
             bg.setStroke(dp(1), (colors.accent & 0xffffff) | 0x66000000, dp(6), dp(4));
         }
         cell.setBackground(bg);
-        if (w == Layout.Widget.SEARCH && searchField != null) {
-            searchField.setTextColor(colors.text);
-        }
     }
 
     // ---- helpers ----------------------------------------------------------
 
     private void updateClock() {
         Date date = Calendar.getInstance().getTime();
-        String time = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(date);
-        timeView.setText(time);
+        timeView.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(date));
         dateView.setText(new SimpleDateFormat("EEEE d MMMM", Locale.getDefault()).format(date));
     }
 
@@ -678,26 +730,6 @@ final class HomeView extends FrameLayout {
 
     private static LinearLayout.LayoutParams wrap() {
         return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-    }
-
-    private static String initial(Item item) {
-        String source = hostOf(item.url);
-        if (source.isEmpty()) {
-            source = item.title;
-        }
-        return source.isEmpty() ? "?" : source.substring(0, 1).toUpperCase(Locale.ROOT);
-    }
-
-    static String hostOf(String url) {
-        try {
-            String host = new java.net.URI(url).getHost();
-            if (host == null) {
-                return "";
-            }
-            return host.startsWith("www.") ? host.substring(4) : host;
-        } catch (java.net.URISyntaxException | IllegalArgumentException e) {
-            return "";
-        }
     }
 
     private int dp(int value) {
