@@ -74,7 +74,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'gst-msi'
           $prefix = 'C:\gstreamer\1.0\msvc_x86_64\'
           foreach ($f in "gstreamer-1.0-msvc-x86_64-$env:GST_VERSION.msi", "gstreamer-1.0-devel-msvc-x86_64-$env:GST_VERSION.msi") {
-            $args = @('/i', "`"$(Join-Path $dir $f)`"", '/qn', '/norestart', 'ADDLOCAL=ALL', "INSTALLDIR=`"$prefix`"")
+            $args = @('/i', "`"$(Join-Path $dir $f)`"", '/qn', '/norestart', 'ADDLOCAL=ALL', "INSTALLDIR=C:\gstreamer")
             $p = Start-Process msiexec.exe -ArgumentList $args -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "msiexec failed for $f with exit code $($p.ExitCode)" }
           }
