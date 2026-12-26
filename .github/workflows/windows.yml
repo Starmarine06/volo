@@ -32,7 +32,7 @@ jobs:
     name: browser unit tests and build
     # Hosted runner specs (GitHub docs): public repo 4 vCPU / 16 GB / 14 GB SSD;
     # private repo 2 vCPU / 8 GB / 14 GB SSD. Job limit is 6 hours.
-    runs-on: windows-2025
+    runs-on: windows-2022
     timeout-minutes: 360
     defaults:
       run:
