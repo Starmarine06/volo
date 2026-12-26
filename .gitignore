@@ -1,0 +1,14 @@
+target/
+*.exe
+*.dll
+*.pdb
+*.log
+__pycache__/
+.env
+*.env
+*.apk
+*.jks
+*.keystore
+local.properties
+.gradle/
+build/

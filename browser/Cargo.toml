@@ -1,0 +1,23 @@
+[workspace]
+members = ["host", "browser"]
+resolver = "3"
+
+# Engine crates we have fixed. Each one is a copy of the 0.9.0 release plus our changes.
+[patch.crates-io]
+servo-layout = { path = "patched/servo-layout" }
+servo = { path = "patched/servo" }
+servo-media-gstreamer = { path = "patched/servo-media-gstreamer" }
+servo-media-player = { path = "patched/servo-media-player" }
+servo-script = { path = "patched/servo-script" }
+servo-storage = { path = "patched/servo-storage" }
+servo-net = { path = "patched/servo-net" }
+servo-net-traits = { path = "patched/servo-net-traits" }
+servo-constellation = { path = "patched/servo-constellation" }
+servo-constellation-traits = { path = "patched/servo-constellation-traits" }
+
+[profile.release]
+lto = false
+codegen-units = 16
+# Unwinding lets the engine survive a crash in one page instead of closing the browser.
+panic = "unwind"
+strip = true

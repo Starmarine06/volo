@@ -1,0 +1,75 @@
+diff -ruN --strip-trailing-cr upstream/servo-net-0.9.0/protocols/file.rs patched/servo-net/protocols/file.rs
+--- upstream/servo-net-0.9.0/protocols/file.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-net/protocols/file.rs	2026-12-26 22:25:05.700985100 +0530
+@@ -9,9 +9,10 @@
+ 
+ use headers::{ContentLength, ContentRange, ContentType, HeaderMapExt, Range};
+ use http::Method;
+-use net_traits::request::Request;
++use net_traits::request::{Origin, Request};
+ use net_traits::response::{Response, ResponseBody};
+ use net_traits::{NetworkError, ResourceFetchTiming};
++use servo_url::ImmutableOrigin;
+ use tokio::sync::mpsc::unbounded_channel;
+ 
+ use crate::fetch::methods::{DoneChannel, FetchContext};
+@@ -24,6 +25,26 @@
+ #[derive(Default)]
+ pub struct FileProtocolHander {}
+ 
++/// servo-embed: the reason a `file:` load must not happen, if any.
++///
++/// Remote hosts (`file://server/share/...`) are refused always: Windows then sends the user's
++/// credentials to that server. Web content (`http:` or `https:` initiators) cannot read local
++/// files at all. Opaque initiators (sandboxed frames, `data:`) are not covered.
++fn refused_file_load(request: &Request) -> Option<&'static str> {
++    let url = request.current_url();
++    if url.host_str().is_some_and(|host| !host.is_empty() && host != "localhost") {
++        return Some("remote file URLs are refused");
++    }
++    match &request.origin {
++        Origin::Origin(ImmutableOrigin::Tuple(scheme, _, _))
++            if scheme == "http" || scheme == "https" =>
++        {
++            Some("web content cannot load file URLs")
++        },
++        _ => None,
++    }
++}
++
+ impl ProtocolHandler for FileProtocolHander {
+     fn load<'a>(
+         &'a self,
+@@ -31,6 +52,12 @@
+         done_chan: &mut DoneChannel,
+         context: &FetchContext,
+     ) -> Pin<Box<dyn Future<Output = Response> + Send + 'a>> {
++        if let Some(reason) = refused_file_load(request) {
++            log::warn!("servo-embed refused a file load: {reason}");
++            return Box::pin(ready(Response::network_error(NetworkError::ResourceLoadError(
++                reason.into(),
++            ))));
++        }
+         let url = request.current_url();
+ 
+         if request.method != Method::GET {
+diff -ruN --strip-trailing-cr upstream/servo-net-0.9.0/resource_thread.rs patched/servo-net/resource_thread.rs
+--- upstream/servo-net-0.9.0/resource_thread.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-net/resource_thread.rs	2026-12-26 22:25:05.687976700 +0530
+@@ -649,6 +649,16 @@
+                     .unwrap_or_default();
+                 sender.send_or_ignore(total);
+             },
++            CoreResourceMsg::FlushPersistentState => {
++                if let Some(ref config_dir) = self.config_dir {
++                    let auth_cache = http_state.auth_cache.read();
++                    servo_base::write_json_to_file(&*auth_cache, config_dir, "auth_cache.json");
++                    let jar = http_state.cookie_jar.read();
++                    servo_base::write_json_to_file(&*jar, config_dir, "cookie_jar.json");
++                    let hsts = http_state.hsts_list.read();
++                    servo_base::write_json_to_file(&*hsts, config_dir, "hsts_list.json");
++                }
++            },
+             CoreResourceMsg::Exit(sender) => {
+                 if let Some(ref config_dir) = self.config_dir {
+                     let auth_cache = http_state.auth_cache.read();

@@ -1,0 +1,40 @@
+diff -ruN --strip-trailing-cr upstream/servo-constellation-0.9.0/constellation.rs patched/servo-constellation/constellation.rs
+--- upstream/servo-constellation-0.9.0/constellation.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-constellation/constellation.rs	2026-12-26 22:25:05.946398000 +0530
+@@ -1340,6 +1340,9 @@
+     fn handle_request_from_embedder(&mut self, message: EmbedderToConstellationMessage) {
+         trace_msg_from_embedder!(message, "{message:?}");
+         match message {
++            EmbedderToConstellationMessage::FlushPersistentState => {
++                self.handle_flush_persistent_state();
++            },
+             EmbedderToConstellationMessage::Exit => {
+                 self.handle_exit();
+             },
+@@ -2776,6 +2779,15 @@
+         }
+     }
+ 
++    fn handle_flush_persistent_state(&self) {
++        if let Err(e) = self
++            .public_resource_threads
++            .send(net_traits::CoreResourceMsg::FlushPersistentState)
++        {
++            warn!("Flush persistent state failed ({})", e);
++        }
++    }
++
+     #[servo_tracing::instrument(skip_all)]
+     fn handle_exit(&mut self) {
+         debug!("Handling exit.");
+diff -ruN --strip-trailing-cr upstream/servo-constellation-0.9.0/tracing.rs patched/servo-constellation/tracing.rs
+--- upstream/servo-constellation-0.9.0/tracing.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-constellation/tracing.rs	2026-12-26 22:54:25.810961300 +0530
+@@ -50,6 +50,7 @@
+         fn log_target(&self) -> &'static str {
+             match self {
+                 Self::Exit => target!("Exit"),
++                Self::FlushPersistentState => target!("FlushPersistentState"),
+                 Self::AllowNavigationResponse(..) => target!("AllowNavigationResponse"),
+                 Self::LoadUrl(..) => target!("LoadUrl"),
+                 Self::TraverseHistory(..) => target!("TraverseHistory"),

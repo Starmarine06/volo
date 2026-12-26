@@ -1,0 +1,12 @@
+diff -ru --strip-trailing-cr upstream/servo-media-player-0.9.0/lib.rs patched/servo-media-player/lib.rs
+--- upstream/servo-media-player-0.9.0/lib.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-media-player/lib.rs	2026-12-23 05:54:04.361941200 +0530
+@@ -111,6 +111,8 @@
+     fn set_volume(&self, volume: f64) -> Result<(), PlayerError>;
+     fn volume(&self) -> f64;
+     fn set_input_size(&self, size: u64) -> Result<(), PlayerError>;
++    /// The address the media data is fetched from, so relative links inside it resolve.
++    fn set_source_url(&self, _url: &str) {}
+     fn set_seekable(&self, seekable: bool) -> Result<(), PlayerError>;
+     fn set_download_buffering_enabled(&self, enabled: bool) -> Result<(), PlayerError>;
+     fn set_playback_rate(&self, playback_rate: f64) -> Result<(), PlayerError>;

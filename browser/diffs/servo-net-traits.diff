@@ -1,0 +1,12 @@
+diff -ruN --strip-trailing-cr upstream/servo-net-traits-0.9.0/lib.rs patched/servo-net-traits/lib.rs
+--- upstream/servo-net-traits-0.9.0/lib.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-net-traits/lib.rs	2026-12-26 22:25:05.592870700 +0530
+@@ -874,6 +874,8 @@
+     /// Break the load handler loop, send a reply when done cleaning up local resources
+     /// and exit
+     Exit(GenericOneshotSender<()>),
++    /// Write the cookie jar, auth cache and HSTS list to the profile, without exiting.
++    FlushPersistentState,
+     CollectMemoryReport(ReportsChan),
+     RevokeTokenForFile(BlobTokenRevocationRequest),
+     RefreshTokenForFile(BlobTokenRefreshRequest),

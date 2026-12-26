@@ -1,0 +1,103 @@
+diff -ru servo-layout-0.9.0/display_list/mod.rs engine/patched/servo-layout/display_list/mod.rs
+--- servo-layout-0.9.0/display_list/mod.rs	2006-07-24 06:51:28.000000000 +0530
++++ engine/patched/servo-layout/display_list/mod.rs	2026-12-23 16:09:18.666966600 +0530
+@@ -1842,6 +1842,11 @@
+     ) {
+         let b = painter.style.get_background();
+         let background_color = painter.style.resolve_color(&b.background_color);
++        if background_color.alpha > 0.0 &&
++            self.build_masked_background(builder, state, painter, rgba(background_color))
++        {
++            return;
++        }
+         if background_color.alpha > 0.0 {
+             // https://drafts.csswg.org/css-backgrounds/#background-color
+             // “The background color is clipped according to the background-clip
+@@ -1864,6 +1869,87 @@
+         self.build_background_image(builder, state, painter);
+     }
+ 
++    /// Icons are commonly a coloured box cut to shape by `mask-image`. Masking is not
++    /// implemented, so draw the mask's shape filled with the box's colour instead.
++    /// Returns false to have the background painted as usual.
++    fn build_masked_background(
++        &mut self,
++        builder: &mut DisplayListBuilder,
++        state: &TraversalState,
++        painter: &BackgroundPainter,
++        color: ColorF,
++    ) -> bool {
++        let style = painter.style;
++        let Some(mask) = style
++            .get_svg()
++            .mask_image
++            .0
++            .iter()
++            .find(|image| !matches!(image, style::values::computed::Image::None))
++        else {
++            return false;
++        };
++        let node = self.fragment.base.tag.map(|tag| tag.node);
++        let (image, size) = match builder.image_resolver.resolve_image(node, mask) {
++            Ok(ResolvedImage::Image { image, size, .. }) => (image, size),
++            // Gradient masks only fade edges, so the unmasked box is close enough.
++            Ok(_) => return false,
++            // Still loading: nothing is better than a solid box.
++            Err(_) => return true,
++        };
++        let area = self.border_rect;
++        if size.width <= 0.0 || size.height <= 0.0 || area.is_empty() {
++            return true;
++        }
++        // Fit inside the box, keeping the shape, as `mask-size: contain` would.
++        let fit = (area.width() / size.width).min(area.height() / size.height);
++        let drawn = LayoutSize::new(size.width * fit, size.height * fit);
++        let origin = LayoutPoint::new(
++            area.min.x + (area.width() - drawn.width) / 2.0,
++            area.min.y + (area.height() - drawn.height) / 2.0,
++        );
++        let bounds = LayoutRect::from_origin_and_size(origin, drawn);
++        let scale = builder.device_pixel_ratio.get();
++        let pixels: DeviceIntSize = Size2D::new(drawn.width * scale, drawn.height * scale).to_i32();
++        let Some(key) = builder
++            .image_resolver
++            .image_key_from_cached_image(&image, pixels, node)
++        else {
++            return true;
++        };
++
++        // Replace every colour with `color`, keeping the mask's transparency.
++        let mut matrix = [0.0; 20];
++        matrix[15] = color.a;
++        matrix[16] = color.r;
++        matrix[17] = color.g;
++        matrix[18] = color.b;
++        let common = builder.common_properties(state, bounds, style);
++        let spatial_id = builder.spatial_id(state.spatial_id);
++        builder.wr().push_stacking_context(
++            spatial_id,
++            PrimitiveFlags::default(),
++            None,
++            TransformStyle::Flat,
++            MixBlendMode::Normal,
++            &[wr::FilterOp::ColorMatrix(matrix)],
++            &[],
++            RasterSpace::Screen,
++            StackingContextFlags::empty(),
++            None,
++        );
++        builder.wr().push_image(
++            &common,
++            bounds,
++            style.get_image_rendering().to_webrender(),
++            wr::AlphaType::PremultipliedAlpha,
++            key,
++            wr::ColorF::WHITE,
++        );
++        builder.wr().pop_stacking_context();
++        true
++    }
++
+     fn build_backdrop_filter(&mut self, builder: &mut DisplayListBuilder, state: &TraversalState) {
+         // https://drafts.fxtf.org/filter-effects-2/#BackdropFilterProperty
+         // > ... unless the element it applies to is a document root element in

@@ -1,0 +1,116 @@
+diff -ru --strip-trailing-cr dl/servo-media-gstreamer-0.9.0/player.rs patched/servo-media-gstreamer/player.rs
+--- dl/servo-media-gstreamer-0.9.0/player.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-media-gstreamer/player.rs	2026-12-23 05:54:15.437466100 +0530
+@@ -141,6 +141,7 @@
+     #[ignore_malloc_size_of = "External Type"]
+     video_sink: gstreamer_app::AppSink,
+     input_size: u64,
++    source_url: Option<String>,
+     seekable: bool,
+     #[ignore_malloc_size_of = "External Type"]
+     play_state: gstreamer_play::PlayState,
+@@ -174,6 +175,13 @@
+         Ok(())
+     }
+ 
++    pub fn set_source_url(&mut self, url: String) {
++        if let Some(PlayerSource::Seekable(ref mut source)) = self.source {
++            source.set_source_url(url.clone());
++        }
++        self.source_url = Some(url);
++    }
++
+     pub fn set_seekable(&mut self, seekable: bool) -> Result<(), PlayerError> {
+         self.seekable = seekable;
+         if let Some(PlayerSource::Seekable(ref mut source)) = self.source {
+@@ -688,6 +696,7 @@
+             source: None,
+             video_sink,
+             input_size: 0,
++            source_url: None,
+             seekable: true,
+             play_state: gstreamer_play::PlayState::Stopped,
+             paused: Cell::new(DEFAULT_PAUSED),
+@@ -925,6 +934,9 @@
+                             servosrc.set_size(inner.input_size as i64);
+                         }
+                         servosrc.set_seekable(inner.seekable);
++                        if let Some(ref url) = inner.source_url {
++                            servosrc.set_source_url(url.clone());
++                        }
+ 
+                         let sender_clone = sender.clone();
+                         let is_ready = is_ready_clone.clone();
+@@ -1073,6 +1085,16 @@
+     inner_player_proxy!(stop, ());
+     inner_player_proxy!(end_of_stream, ());
+     inner_player_proxy!(set_input_size, size, u64);
++
++    fn set_source_url(&self, url: &str) {
++        if self.setup().is_err() {
++            return;
++        }
++        let inner = self.inner.borrow();
++        let mut inner = inner.as_ref().unwrap().lock().unwrap();
++        inner.set_source_url(url.to_owned());
++    }
++
+     inner_player_proxy!(set_seekable, seekable, bool);
+     inner_player_proxy!(set_mute, muted, bool);
+     inner_player_proxy_getter!(muted, bool, DEFAULT_MUTED);
+diff -ru --strip-trailing-cr dl/servo-media-gstreamer-0.9.0/source.rs patched/servo-media-gstreamer/source.rs
+--- dl/servo-media-gstreamer-0.9.0/source.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-media-gstreamer/source.rs	2026-12-23 05:54:04.361941200 +0530
+@@ -49,6 +49,7 @@
+         seeking: AtomicBool,
+         seekable: AtomicBool,
+         size: Mutex<Option<i64>>,
++        source_url: Mutex<Option<String>>,
+     }
+ 
+     impl ServoSrc {
+@@ -66,6 +67,10 @@
+             }
+         }
+ 
++        pub fn set_source_url(&self, url: String) {
++            *self.source_url.lock().unwrap() = Some(url);
++        }
++
+         pub fn set_seekable(&self, seekable: bool) {
+             self.seekable.store(seekable, Ordering::Relaxed);
+         }
+@@ -231,6 +236,14 @@
+                     q.add_scheduling_modes([gstreamer::PadMode::Push]);
+                     true
+                 },
++                // Playlist demuxers ask for this to resolve the relative links they contain.
++                gstreamer::QueryViewMut::Uri(ref mut q) => match *self.source_url.lock().unwrap() {
++                    Some(ref url) => {
++                        q.set_uri(Some(url.as_str()));
++                        true
++                    },
++                    None => gstreamer::Pad::query_default(pad, Some(&*self.obj()), query),
++                },
+                 _ => gstreamer::Pad::query_default(pad, Some(&*self.obj()), query),
+             };
+ 
+@@ -282,6 +295,7 @@
+                 seeking: AtomicBool::new(false),
+                 seekable: AtomicBool::new(true),
+                 size: Mutex::new(None),
++                source_url: Mutex::new(None),
+             }
+         }
+     }
+@@ -400,6 +414,10 @@
+         self.imp().set_size(size);
+     }
+ 
++    pub fn set_source_url(&self, url: String) {
++        self.imp().set_source_url(url);
++    }
++
+     pub fn set_seekable(&self, seekable: bool) {
+         self.imp().set_seekable(seekable);
+     }

@@ -1,0 +1,54 @@
+diff -ru --strip-trailing-cr upstream/servo-storage-0.9.0/indexeddb/mod.rs patched/servo-storage/indexeddb/mod.rs
+--- upstream/servo-storage-0.9.0/indexeddb/mod.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-storage/indexeddb/mod.rs	2026-12-23 05:47:50.828804900 +0530
+@@ -1487,6 +1487,11 @@
+             for id in ids.iter() {
+                 self.remove_connection(&key, id);
+             }
++            let head_aborted = self
++                .connection_queues
++                .get(&key)
++                .and_then(|queue| queue.front())
++                .is_some_and(|request| ids.contains(&request.get_id()));
+             {
+                 let is_empty = {
+                     let Some(queue) = self.connection_queues.get_mut(&key) else {
+@@ -1514,6 +1519,9 @@
+             if let Some(upgrade) = upgrade_to_revert {
+                 self.revert_aborted_upgrade(&key, &upgrade, &proxy_map);
+             }
++            if head_aborted {
++                self.advance_connection_queue(key);
++            }
+         }
+     }
+ 
+@@ -1610,10 +1618,9 @@
+         };
+ 
+         // Step 1: Let db be connection’s database.
+-        let db = self
+-            .databases
+-            .get_mut(&key)
+-            .expect("Db should have been opened.");
++        let Some(db) = self.databases.get_mut(&key) else {
++            return error!("Cannot upgrade a database that is not open.");
++        };
+ 
+         // Step 2: Let transaction be a new upgrade transaction with connection used as connection.
+         let transaction = self.serial_number_counter;
+@@ -2154,10 +2161,12 @@
+                 proxy_map: _,
+             } = open_request
+             {
+-                pending_close.remove(&id);
++                // Only a request that was waiting for this connection may resume here.
++                let was_waiting = pending_close.remove(&id);
+                 (
+                     // Note: need to exclude requests that have already started upgrading.
+-                    pending_close.is_empty() &&
++                    was_waiting &&
++                        pending_close.is_empty() &&
+                         pending_versionchange.is_empty() &&
+                         !pending_upgrade.is_some(),
+                     *version,

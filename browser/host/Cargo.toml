@@ -1,0 +1,11 @@
+[package]
+name = "engine-host"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+servo = { version = "=0.9.0", default-features = false, features = ["bundled", "js_jit", "aws-lc-rs", "harfrust", "media-gstreamer", "subtlecrypto", "webgl"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
+winit = "0.30.13"
+url = "2"
+euclid = "0.22"

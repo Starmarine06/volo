@@ -1,0 +1,7 @@
+﻿tests/ui-mock/out/
+.baseline-*
+.bisect-*
+.exp-*
+.run-py*
+.test-*
+

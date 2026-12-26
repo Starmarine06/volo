@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><title>New tab</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  /* Theme variables are written by applyTheme() below, from DATA.theme. These are only the first-paint defaults. */
+  :root {
+    color-scheme: dark;
+    --chrome:#061030; --bar:#061030; --card:#0e1a44; --sheet:#0e1a44; --field:#18295e; --field-on:#1f3370; --raised:#16275a; --tile:#1a2c64;
+    --panel:rgba(14,26,68,1);
+    --text:#f2f6ff; --dim:#b8c8f2; --line:#243c82; --track:#243c82; --hover:rgba(242,246,255,.06); --press:rgba(242,246,255,.11);
+    --accent:#ffd23f; --on-accent:#0a0f2a; --accent-text:#ffd23f; --accent-soft:rgba(255,210,63,.14); --accent-a:rgba(255,210,63,.55);
+    --accent-faint:rgba(255,210,63,.18); --secondary-a:rgba(92,225,255,.45); --select:rgba(255,210,63,.32); --focus:#ffd23f;
+    --sleep:#5ce1ff; --scroll:rgba(242,246,255,.25);
+    --r:8px; --r-lg:12px; --r-s:6px; --row-h:46px;
+    --wall:var(--chrome); --wall-dim:rgba(0,0,0,0); --scrim-page:transparent;
+    --sky-top:#061030; --sky-mid:#0a1a52; --sky-low:#1b3aa0; --sky-glow:#3a6fe0; --ground:#1b3f8f; --horizon:#0b1e62;
+    --sun-core:#fffbd6; --sun-edge:#ff9d2b; --sun-glow:rgba(255,210,63,.45); --sun-x:84; --sun-y:24; --sun-size:260px; --stripe-h:24%;
+    --shadow:0 1px 2px rgba(0,0,0,.45), 0 12px 30px rgba(0,0,0,.5); --shadow-sm:0 1px 2px rgba(0,0,0,.35);
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html { min-height:100%; background:var(--chrome); }
+  body { height:100vh; overflow:hidden; color:var(--text); background: linear-gradient(var(--scrim-page), var(--scrim-page)), linear-gradient(var(--wall-dim), var(--wall-dim)), var(--wall);
+         font:14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+  ::selection { background:var(--select); }
+  input { caret-color:var(--accent); }
+  :focus { outline:none; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  * { scrollbar-width:thin; scrollbar-color:var(--scroll) transparent; }
+  ::-webkit-scrollbar { width:10px; }
+  ::-webkit-scrollbar-thumb { background:var(--scroll); border-radius:5px; border:3px solid transparent; background-clip:padding-box; }
+
+  /* Wallpaper layers. They sit under the stage and never take room in the layout. */
+  #wall-sun { position:fixed; z-index:0; display:none; pointer-events:none; border-radius:50%;
+              left:calc(var(--sun-x) * 1%); top:calc(var(--sun-y) * 1%); width:var(--sun-size); height:var(--sun-size);
+              margin:calc(var(--sun-size) / -2) 0 0 calc(var(--sun-size) / -2);
+              background:radial-gradient(circle closest-side, var(--sun-core) 0%, var(--sun-core) 42%, var(--accent) 80%, var(--sun-edge) 100%);
+              box-shadow:0 0 90px 20px var(--sun-glow); }
+  #wall-stripes { position:fixed; z-index:0; display:none; pointer-events:none; left:0; right:0; bottom:0; height:var(--stripe-h);
+                  background:repeating-linear-gradient(180deg, transparent 0 14px, var(--horizon) 14px 18px, transparent 18px 30px); }
+  [data-sun="on"] #wall-sun { display:block; }
+  [data-stripes="on"] #wall-stripes { display:block; }
+
+  .topbar { position:fixed; top:14px; right:18px; z-index:3; display:flex; gap:8px; }
+  .ghost { display:inline-flex; align-items:center; gap:8px; height:32px; padding:0 14px 0 11px; border-radius:16px; border:1px solid var(--line);
+           background:var(--card); color:var(--text); font:inherit; font-weight:600; font-size:13px; cursor:pointer; box-shadow:var(--shadow-sm); }
+  .ghost:hover { background:var(--raised); }
+  .ghost[aria-pressed="true"] { border-color:var(--focus); }
+  .ghost svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; color:var(--accent); }
+
+  /* The stage is the area widgets are placed in. Positions are fractions of it, so a layout fits any window. */
+  #stage { position:fixed; left:24px; right:24px; top:64px; bottom:24px; z-index:1; }
+  .w { position:absolute; min-width:0; min-height:0; overflow:auto; border-radius:var(--r-lg); }
+  .w[hidden] { display:none; }
+  .w::-webkit-scrollbar { width:8px; }
+
+  .clock { text-align:center; height:100%; display:flex; flex-direction:column; justify-content:center; overflow:hidden; }
+  .clock .time { font-family:Bahnschrift, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-size:clamp(40px, 8.5vh, 72px); font-weight:600;
+                 line-height:1; letter-spacing:-.01em; font-variant-numeric:tabular-nums; text-shadow:0 2px 18px rgba(0,0,0,.35); }
+  .clock .date { margin-top:8px; color:var(--text); font-size:15px; font-weight:500; text-shadow:0 1px 10px rgba(0,0,0,.35); }
+
+  #search-box { overflow:visible; }
+  .search { position:relative; height:58px; display:flex; align-items:center; background:var(--panel); border-radius:29px; box-shadow:var(--shadow);
+            padding:0 22px 0 20px; border:1px solid var(--line); transition-property:box-shadow, border-color; transition-duration:140ms; }
+  .search:focus-within { border-color:var(--focus); box-shadow:0 0 0 4px var(--accent-soft), var(--shadow); }
+  .search svg { --ico:var(--dim); width:18px; height:18px; flex:none; margin-right:12px; fill:none; stroke:var(--ico); stroke-width:1.6; stroke-linecap:round; }
+  .search input { flex:1 1 auto; min-width:0; height:100%; border:0; background:transparent; color:var(--text); font:inherit; font-size:16px; outline:none; }
+  .search input::placeholder { color:var(--dim); }
+  .engine { margin:10px 0 0 22px; color:var(--dim); font-size:12px; }
+
+  .panel { height:100%; background:var(--panel); border-radius:var(--r-lg); box-shadow:var(--shadow); padding:14px 16px; }
+  h2 { font-family:Bahnschrift, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-size:13px; font-weight:600; color:var(--text);
+       margin:0 0 12px 4px; letter-spacing:.02em; text-wrap:balance; text-shadow:0 1px 8px rgba(0,0,0,.25); }
+  .count { font-variant-numeric:tabular-nums; color:var(--sleep); }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:14px; }
+  .tile { display:flex; flex-direction:column; align-items:center; text-align:center; padding:22px 12px 18px; border-radius:var(--r-lg);
+          background:var(--panel); color:var(--text); text-decoration:none; min-width:0; box-shadow:var(--shadow-sm);
+          transition-property:background-color, transform; transition-duration:120ms; transition-timing-function:ease-out; }
+  .tile:hover { background:var(--raised); }
+  .tile:active { transform:scale(.97); }
+  .mark { flex:none; width:56px; height:56px; border-radius:var(--r); display:flex; align-items:center; justify-content:center;
+          background:var(--tile); color:var(--accent-text); font-family:Bahnschrift, "Segoe UI", system-ui, sans-serif; font-size:24px; font-weight:700; margin-bottom:12px; }
+  .item .mark { width:26px; height:26px; border-radius:var(--r-s); font-size:12px; margin-right:12px; margin-bottom:0; }
+  .tile .label { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:600; }
+  .tile .host { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--dim); font-size:12px; margin-top:2px; }
+  .empty { display:flex; align-items:center; gap:14px; padding:18px 20px; border-radius:var(--r-lg); border:1px dashed var(--line);
+           background:var(--panel); color:var(--dim); }
+  .empty b { color:var(--text); font-weight:600; display:block; margin-bottom:2px; }
+  .empty .mark { width:40px; height:40px; margin:0; font-size:18px; }
+
+  .asleep { display:flex; flex-wrap:wrap; }
+  .chip { display:inline-flex; align-items:center; max-width:240px; height:34px; margin:0 8px 8px 0; padding:0 14px 0 12px; border-radius:17px;
+          background:var(--panel); color:var(--text); text-decoration:none; border:1px solid var(--line); transition-property:background-color; transition-duration:120ms; }
+  .chip:hover { background:var(--raised); }
+  .chip::before { content:""; flex:none; width:7px; height:7px; border-radius:50%; background:var(--sleep); margin-right:9px; }
+  .chip span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+
+  .list { background:transparent; padding:0; }
+  .item { display:flex; align-items:center; min-height:46px; padding:6px 12px 6px 8px; border-radius:var(--r-s); color:var(--text); text-decoration:none;
+          transition-property:background-color; transition-duration:120ms; }
+  .item:hover { background:var(--hover); }
+  .item .label { flex:1 1 auto; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .item .host { flex:none; max-width:45%; margin-left:14px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--dim); font-size:12px; }
+  .none { color:var(--dim); font-size:13px; padding:14px 6px; }
+
+  details summary { list-style:none; cursor:default; color:var(--text); font-family:Bahnschrift, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+                    font-size:13px; font-weight:600; letter-spacing:.02em; margin:0 0 12px 4px; }
+  details summary::-webkit-details-marker { display:none; }
+  details summary::before { content:"+ "; }
+  details[open] summary::before { content:"- "; }
+  details summary:focus-visible { outline:2px solid var(--focus); outline-offset:3px; border-radius:4px; }
+
+  [data-density="compact"] .tile { padding:14px 10px 12px; }
+  [data-density="compact"] .mark { width:44px; height:44px; font-size:19px; margin-bottom:8px; }
+  [data-density="roomy"] .tile { padding:28px 14px 24px; }
+  [data-density="roomy"] .mark { width:64px; height:64px; font-size:28px; margin-bottom:14px; }
+
+  /* Edit layout. Widgets show a dashed frame, can be dragged by their body, resized from the corner, and moved with the keyboard. */
+  #editbar { position:fixed; left:18px; top:14px; z-index:4; display:none; align-items:center; gap:8px; height:40px; padding:0 10px;
+             border-radius:20px; background:var(--card); border:1px solid var(--line); box-shadow:var(--shadow); }
+  body.editing #editbar { display:flex; }
+  #editbar .seg { display:inline-flex; padding:3px; border-radius:16px; background:var(--field); }
+  #editbar .seg button { height:26px; padding:0 12px; border:0; border-radius:13px; background:transparent; color:var(--dim); font:inherit; font-size:12px; font-weight:600; cursor:pointer; }
+  #editbar .seg button[aria-pressed="true"] { background:var(--accent); color:var(--on-accent); }
+  #editbar button.ghost { height:28px; padding:0 12px; font-size:12px; box-shadow:none; }
+  #edit-status { margin-left:6px; min-width:0; max-width:300px; font-size:12px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  body.editing .w { cursor:move; outline:1px dashed var(--accent-a); outline-offset:2px; touch-action:none; user-select:none; }
+  body.editing .w:focus-visible { outline:2px solid var(--focus); outline-offset:3px; }
+  body.editing .w:focus-visible, body.editing .w.dragging { z-index:3; }
+  body.editing .w > * { pointer-events:none; }
+  body.editing .w.dragging { opacity:.9; box-shadow:0 0 0 2px var(--accent), var(--shadow); }
+  .grip { display:none; position:absolute; right:3px; bottom:3px; width:16px; height:16px; cursor:nwse-resize; border-radius:0 0 6px 0;
+          border-right:2px solid var(--accent); border-bottom:2px solid var(--accent); }
+  body.editing .grip { display:block; pointer-events:auto; }
+  @media (prefers-reduced-motion: reduce) { .tile, .chip, .item { transition:none; } .tile:active { transform:none; } }
+</style></head>
+<body>
+<div id="wall" aria-hidden="true"><i id="wall-sun"></i><i id="wall-stripes"></i></div>
+<div class="topbar">
+  <button class="ghost" id="edit-toggle" type="button" aria-pressed="false" aria-label="Edit layout" title="Move and resize the widgets">
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v12M2 8h12M8 2 6 4M8 2l2 2M8 14l-2-2M8 14l2-2M2 8l2-2M2 8l2 2M14 8l-2-2M14 8l-2 2"/></svg>
+    <span>Edit layout</span>
+  </button>
+  <button class="ghost" id="customise" type="button" aria-label="Customise colours, wallpaper and layout" title="Customise">
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2a6 6 0 0 0 0 12c1 0 1.5-.7 1.2-1.5-.4-.9.2-1.7 1.1-1.7H12a2 2 0 0 0 2-2C14 4.6 11.3 2 8 2Z"/><circle cx="4.8" cy="7.5" r=".9"/><circle cx="6.9" cy="4.8" r=".9"/><circle cx="10.3" cy="4.8" r=".9"/></svg>
+    <span>Customise</span>
+  </button>
+</div>
+<div id="editbar" role="toolbar" aria-label="Edit layout">
+  <div class="seg" role="group" aria-label="Placement">
+    <button type="button" id="mode-free" aria-pressed="false">Free</button>
+    <button type="button" id="mode-grid" aria-pressed="false">Snap grid</button>
+  </div>
+  <button class="ghost" id="reset-layout" type="button">Reset layout</button>
+  <button class="ghost" id="done-edit" type="button">Done</button>
+  <span id="edit-status" role="status" aria-live="polite"></span>
+</div>
+<main id="stage">
+  <section class="w" data-w="clock" id="clock" hidden aria-live="off">
+    <div class="clock"><div class="time" id="time"></div><div class="date" id="date"></div></div>
+    <i class="grip" aria-hidden="true"></i>
+  </section>
+  <div class="w" data-w="search" id="search-box">
+    <form id="form" class="search" role="search" autocomplete="off">
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.3"/><path d="M10.3 10.3 13.5 13.5"/></svg>
+      <input id="q" type="text" placeholder="Search or enter address" aria-label="Search or enter address" spellcheck="false" autofocus>
+    </form>
+    <p class="engine" id="engine"></p>
+    <i class="grip" aria-hidden="true"></i>
+  </div>
+  <section class="w" data-w="asleep" id="asleep-section" hidden>
+    <div class="panel">
+      <h2><span class="count" id="asleep-count"></span> asleep. Open one to wake it.</h2>
+      <div class="asleep" id="asleep"></div>
+    </div>
+    <i class="grip" aria-hidden="true"></i>
+  </section>
+  <section class="w" data-w="topSites" id="top-section" hidden>
+    <div class="panel">
+      <h2>Top sites</h2>
+      <div class="tiles" id="top"></div>
+    </div>
+    <i class="grip" aria-hidden="true"></i>
+  </section>
+  <section class="w" data-w="bookmarks" id="bookmarks-section" hidden>
+    <div class="panel">
+      <details id="bookmarks-details">
+        <summary id="bookmarks-summary">Bookmarks</summary>
+        <div class="list" id="bookmarks"></div>
+      </details>
+    </div>
+    <i class="grip" aria-hidden="true"></i>
+  </section>
+</main>
+<script>
+"use strict";
+// Filled in by the browser core. Titles, addresses and the wallpaper are only ever set as text or as a CSS value.
+const DATA = /*DATA*/null;
+const SEARCH = (DATA && DATA.search) || "https://duckduckgo.com/?q=%s";
+
+// ---- Theme: presets, derived colours, wallpapers, clock. Identical copy in ui.html and home.html. ----
+// Every text colour is computed against the surface it sits on, so any accent a user picks stays readable.
+// Colour tokens: accent and secondary are top-level; bg, surface, text, sun, horizon and ground are optional
+// overrides in theme.colors. An empty override means "derive it from the preset and the accent".
+const PRESETS = {
+  cobalt:  {name: "Cobalt Flare", dark: "#061030", light: "#eef3ff", accent: "#ffd23f", secondary: "#5ce1ff", wall: "sunset",
+            sun: "#fffbd6", horizon: "#0b1e62", ground: "#1b3f8f", sunOn: true, stripesOn: true},
+  signal:  {name: "Signal",       dark: "#0f1113", light: "#f4f1ea", accent: "#f2c14e", secondary: "#7f9cb8", wall: "grid"},
+  voltage: {name: "Voltage",      dark: "#0a0e1c", light: "#eef4ff", accent: "#c6ff3d", secondary: "#3de3ff", wall: "aurora"},
+  ember:   {name: "Ember",        dark: "#140b0a", light: "#fbf0ea", accent: "#ff6b3d", secondary: "#ffb547", wall: "halftone"},
+  neon:    {name: "Neon Dusk",    dark: "#0d0816", light: "#f7eefc", accent: "#ff3ea5", secondary: "#29e3ff", wall: "stripes"},
+  ops:     {name: "Midnight Ops", dark: "#0b1020", light: "#eef0ff", accent: "#7c5cff", secondary: "#00d0a4", wall: "grid"},
+  paper:   {name: "Paper",        dark: "#15171a", light: "#f4f1ea", accent: "#8a5a00", secondary: "#4e6f8e", wall: "plain"},
+};
+const COLOR_KEYS = ["bg", "surface", "text", "sun", "horizon", "ground"];
+const DEFAULT_THEME = {
+  preset: "cobalt", mode: "dark", accent: "#ffd23f", secondary: "#5ce1ff", colors: {}, panelAlpha: 100,
+  wallpaper: {kind: "builtin", id: "sunset", dim: 10, blur: 0},
+  radius: 8, density: "cosy",
+  home: {clock: true, clock24: true, search: true, topSites: true, asleep: true, bookmarks: true},
+};
+
+function hexOr(value, fallback) {
+  const v = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (/^#[0-9a-f]{6}$/.test(v)) return v;
+  if (/^#[0-9a-f]{3}$/.test(v)) return "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
+  return fallback;
+}
+function clampNum(value, fallback, low, high) {
+  const n = typeof value === "number" && isFinite(value) ? value : fallback;
+  return Math.min(high, Math.max(low, n));
+}
+// Fills every missing or invalid field with a default, so a partial or old object still works.
+// Sun and stripes default from the preset, so an old theme does not suddenly gain a sun.
+function normaliseTheme(raw) {
+  const r = typeof raw === "string" ? {mode: raw} : (raw && typeof raw === "object" ? raw : {});
+  const d = DEFAULT_THEME;
+  const preset = PRESETS[r.preset] ? r.preset : d.preset;
+  const pr = PRESETS[preset];
+  const wr = r.wallpaper && typeof r.wallpaper === "object" ? r.wallpaper : {};
+  const wall = {kind: wr.kind === "custom" ? "custom" : "builtin", id: wr.id, dim: clampNum(wr.dim, d.wallpaper.dim, 0, 80),
+    blur: clampNum(wr.blur, 0, 0, 12)};
+  if (!BUILTIN_WALLS[wall.id]) wall.id = pr.wall;
+  const sr = typeof wr.sun === "object" && wr.sun ? wr.sun : {};
+  wall.sun = {on: typeof sr.on === "boolean" ? sr.on : !!pr.sunOn, x: clampNum(sr.x, 84, 0, 100),
+    y: clampNum(sr.y, 24, 0, 100), size: clampNum(sr.size, 260, 60, 600)};
+  const tr = typeof wr.stripes === "object" && wr.stripes ? wr.stripes : {};
+  wall.stripes = {on: typeof tr.on === "boolean" ? tr.on : !!pr.stripesOn, height: clampNum(tr.height, 24, 6, 60)};
+  const cr = typeof r.colors === "object" && r.colors ? r.colors : {};
+  const colors = {};
+  for (const k of COLOR_KEYS) { const v = hexOr(cr[k], null); if (v) colors[k] = v; }
+  return {
+    preset,
+    mode: ["dark", "light", "system"].includes(r.mode) ? r.mode : d.mode,
+    accent: hexOr(r.accent, pr.accent),
+    secondary: hexOr(r.secondary, pr.secondary),
+    colors,
+    panelAlpha: Math.round(clampNum(r.panelAlpha, 100, 50, 100)),
+    wallpaper: wall,
+    radius: Math.round(clampNum(r.radius, d.radius, 0, 16)),
+    density: ["compact", "cosy", "roomy"].includes(r.density) ? r.density : d.density,
+    home: Object.assign({}, d.home, typeof r.home === "object" && r.home ? r.home : {}),
+  };
+}
+
+function rgbOf(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function hexOf(c) { return "#" + c.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join(""); }
+function mixHex(a, b, t) { const A = rgbOf(a), B = rgbOf(b); return hexOf(A.map((v, i) => v + (B[i] - v) * t)); }
+function alphaOf(hex, a) { const [r, g, b] = rgbOf(hex); return "rgba(" + r + ", " + g + ", " + b + ", " + a + ")"; }
+function luminance(hex) {
+  const c = rgbOf(hex).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+function contrastOf(a, b) { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+// Near-black or white, whichever reads better on the background.
+function onColor(bg) {
+  return ["#0b0d10", "#000000", "#ffffff"].reduce((best, c) => contrastOf(c, bg) > contrastOf(best, bg) ? c : best);
+}
+// Pushes a colour toward black or white, whichever gets there, until it reaches the minimum contrast.
+function ensureContrast(fg, bg, min) {
+  if (contrastOf(fg, bg) >= min) return fg;
+  const towardWhite = contrastOf("#ffffff", bg) > contrastOf("#000000", bg) ? "#ffffff" : "#000000";
+  for (let t = 0.02; t <= 1; t += 0.02) {
+    const c = mixHex(fg, towardWhite, t);
+    if (contrastOf(c, bg) >= min) return c;
+  }
+  return towardWhite;
+}
+
+// Every colour the page needs, from the theme. Overrides win; otherwise the preset and accent decide.
+function palette(t, dark) {
+  const p = PRESETS[t.preset];
+  const c = t.colors || {};
+  const base = c.bg || (dark ? p.dark : p.light);
+  const card = c.surface || (dark ? mixHex(base, "#ffffff", 0.07) : "#ffffff");
+  const text = c.text || onColor(card);
+  const dim = ensureContrast(mixHex(text, card, 0.32), card, 4.6);
+  const accent = t.accent, secondary = t.secondary;
+  const horizon = c.horizon || p.horizon || mixHex(base, secondary, 0.3);
+  const ground = c.ground || p.ground || mixHex(base, secondary, 0.42);
+  const sun = c.sun || p.sun || mixHex(accent, "#ffffff", 0.55);
+  const glow = mixHex(horizon, secondary, 0.5);
+  return {
+    chrome: dark ? mixHex(base, "#000000", 0.28) : mixHex(base, "#000000", 0.07),
+    bar: base,
+    card,
+    sheet: card,
+    field: dark ? mixHex(base, "#ffffff", 0.12) : mixHex(base, "#000000", 0.04),
+    fieldOn: dark ? mixHex(base, "#ffffff", 0.16) : "#ffffff",
+    raised: dark ? mixHex(card, "#ffffff", 0.07) : mixHex(base, "#000000", 0.05),
+    tile: dark ? mixHex(card, "#ffffff", 0.08) : mixHex(base, "#000000", 0.1),
+    text, dim,
+    line: dark ? mixHex(card, "#ffffff", 0.14) : mixHex(base, "#000000", 0.14),
+    hover: alphaOf(text, 0.06), press: alphaOf(text, 0.11), scroll: alphaOf(text, 0.25),
+    accent, onAccent: onColor(accent),
+    accentText: ensureContrast(accent, card, 4.6),
+    accentSoft: alphaOf(accent, 0.14), accentA: alphaOf(accent, 0.55), accentFaint: alphaOf(accent, 0.18),
+    select: alphaOf(accent, 0.32),
+    focus: ensureContrast(accent, base, 3),
+    sleep: ensureContrast(secondary, card, 4.6), secondaryA: alphaOf(secondary, 0.45),
+    ok: ensureContrast("#3ddc84", card, 4.6), danger: ensureContrast("#ff5a4f", card, 4.6),
+    shadow: dark ? "0 1px 2px rgba(0,0,0,.45), 0 12px 30px rgba(0,0,0,.5)" : "0 1px 2px rgba(20,18,12,.08), 0 10px 26px rgba(20,18,12,.14)",
+    shadowSm: dark ? "0 1px 2px rgba(0,0,0,.35)" : "0 1px 2px rgba(20,18,12,.10)",
+    // Sky for the sunset wallpaper: base at the top, through the horizon glow, to the ground band.
+    sky: {top: base, mid: mixHex(base, horizon, 0.6), low: mixHex(horizon, glow, 0.5), glow, ground},
+    horizon, ground, sun,
+    sunEdge: mixHex(accent, "#ff6a2b", 0.5), sunGlow: alphaOf(accent, 0.45),
+    dark,
+  };
+}
+
+// Built-in wallpapers are CSS gradient layers that read the theme variables, so they follow any accent.
+// Each value is a complete background list ending in a colour, so the chrome can stack a scrim and a dim layer above it.
+// "sunset" is built from the palette sky (see applyTheme); the sun and stripes are separate layers on top of it.
+const BUILTIN_WALLS = {
+  plain:    {name: "Plain",    img: "var(--chrome)"},
+  grid:     {name: "Grid",     img: "radial-gradient(circle at 85% 0%, var(--accent-a), transparent 55%), repeating-linear-gradient(0deg, transparent 0 47px, var(--line) 47px 48px), repeating-linear-gradient(90deg, transparent 0 47px, var(--line) 47px 48px), var(--chrome)"},
+  aurora:   {name: "Aurora",   img: "radial-gradient(60% 75% at 12% 15%, var(--accent-a), transparent 70%), radial-gradient(55% 70% at 92% 90%, var(--secondary-a), transparent 70%), var(--chrome)"},
+  halftone: {name: "Halftone", img: "radial-gradient(var(--accent-a) 1.3px, transparent 1.8px) 0 0 / 18px 18px, radial-gradient(circle at 100% 100%, var(--accent-soft), transparent 60%), var(--chrome)"},
+  stripes:  {name: "Stripes",  img: "repeating-linear-gradient(115deg, var(--chrome) 0 26px, var(--accent-faint) 26px 30px), var(--chrome)"},
+  sunset:   {name: "Sunset",   img: "linear-gradient(180deg, var(--chrome), var(--accent-a) 70%, var(--ground-thumb, var(--chrome)))"},
+};
+
+// Bakes a blur into a smaller copy of a user image once, so the page never runs a live blur filter.
+function bakeWallpaper(src, blur) {
+  return new Promise(resolve => {
+    if (!blur) return resolve(src);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const factor = 1 + blur * 1.5;
+      const small = document.createElement("canvas");
+      small.width = Math.max(1, Math.round(w / factor));
+      small.height = Math.max(1, Math.round(h / factor));
+      small.getContext("2d").drawImage(img, 0, 0, small.width, small.height);
+      const out = document.createElement("canvas");
+      out.width = w; out.height = h;
+      out.getContext("2d").drawImage(small, 0, 0, w, h);
+      try { resolve(out.toDataURL("image/jpeg", 0.85)); } catch (e) { resolve(src); }
+    };
+    img.onerror = () => resolve(src);
+    img.src = src;
+  });
+}
+
+let bakedKey = "", bakedSrc = null;
+function setWallpaper(t, customSrc, root, sky) {
+  root.style.setProperty("--wall-dim", t.wallpaper.dim ? alphaOf("#000000", (t.wallpaper.dim / 100).toFixed(2)) : "rgba(0, 0, 0, 0)");
+  if (t.wallpaper.kind === "custom" && customSrc) {
+    const key = customSrc + "|" + t.wallpaper.blur;
+    const apply = src => root.style.setProperty("--wall", 'url("' + src + '") center / cover no-repeat, var(--chrome)');
+    if (key === bakedKey && bakedSrc) return apply(bakedSrc);
+    bakeWallpaper(customSrc, t.wallpaper.blur).then(src => { bakedKey = key; bakedSrc = src; apply(src); });
+    return;
+  }
+  const img = t.wallpaper.id === "sunset"
+    ? "linear-gradient(180deg, " + sky.top + " 0%, " + sky.mid + " 30%, " + sky.low + " 48%, " + sky.glow + " 62%, " + sky.ground + " 70%, " + sky.ground + " 100%)"
+    : (BUILTIN_WALLS[t.wallpaper.id] || BUILTIN_WALLS.plain).img;
+  root.style.setProperty("--wall", img);
+}
+
+// Writes every theme variable on the root element. Inline values win over the stylesheet defaults.
+function applyTheme(raw, customSrc) {
+  const t = normaliseTheme(raw);
+  const root = document.documentElement;
+  const systemDark = !(window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches);
+  const dark = t.mode === "dark" || (t.mode === "system" && systemDark);
+  const p = palette(t, dark);
+  const set = (name, value) => root.style.setProperty(name, value);
+  set("--chrome", p.chrome); set("--bar", p.bar); set("--card", p.card); set("--sheet", p.sheet);
+  set("--panel", alphaOf(p.card, (t.panelAlpha / 100).toFixed(2)));
+  set("--field", p.field); set("--field-on", p.fieldOn); set("--raised", p.raised); set("--tile", p.tile);
+  set("--text", p.text); set("--dim", p.dim); set("--line", p.line); set("--track", p.line);
+  set("--hover", p.hover); set("--press", p.press); set("--scroll", p.scroll);
+  set("--accent", p.accent); set("--on-accent", p.onAccent); set("--accent-text", p.accentText);
+  set("--accent-soft", p.accentSoft); set("--accent-a", p.accentA); set("--accent-faint", p.accentFaint);
+  set("--select", p.select); set("--focus", p.focus);
+  set("--signal", p.accent); set("--on-signal", p.onAccent);
+  set("--sleep", p.sleep); set("--secondary-a", p.secondaryA);
+  set("--ok", p.ok); set("--danger", p.danger);
+  set("--shadow", p.shadow); set("--shadow-sm", p.shadowSm);
+  set("--scrim-chrome", alphaOf(p.chrome, 0.84));
+  // The sunset sky is the wallpaper itself, so it is not veiled. Other wallpapers keep the veil for text.
+  const veil = t.wallpaper.kind === "custom" ? 0.72 : (t.wallpaper.id === "sunset" ? 0 : 0.6);
+  set("--scrim-page", alphaOf(p.chrome, veil));
+  set("--sky-top", p.sky.top); set("--sky-mid", p.sky.mid); set("--sky-low", p.sky.low); set("--sky-glow", p.sky.glow);
+  set("--ground", p.ground); set("--horizon", p.horizon); set("--ground-thumb", p.ground);
+  set("--sun-core", p.sun); set("--sun-edge", p.sunEdge); set("--sun-glow", p.sunGlow);
+  set("--sun-x", t.wallpaper.sun.x); set("--sun-y", t.wallpaper.sun.y); set("--sun-size", t.wallpaper.sun.size + "px");
+  set("--stripe-h", t.wallpaper.stripes.height + "%");
+  root.dataset.sun = t.wallpaper.sun.on ? "on" : "off";
+  root.dataset.stripes = t.wallpaper.stripes.on ? "on" : "off";
+  set("--r", t.radius + "px"); set("--r-lg", (t.radius + 4) + "px"); set("--r-s", Math.max(0, t.radius - 2) + "px");
+  set("--row-h", t.density === "compact" ? "36px" : t.density === "roomy" ? "56px" : "46px");
+  root.dataset.theme = dark ? "dark" : "light";
+  root.dataset.density = t.density;
+  root.style.colorScheme = dark ? "dark" : "light";
+  setWallpaper(t, customSrc, root, p.sky);
+  return t;
+}
+
+// Clock: text changes once a minute, nothing animates.
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+function clockText(clock24) {
+  const d = new Date();
+  const h = d.getHours(), m = String(d.getMinutes()).padStart(2, "0");
+  const time = clock24 ? String(h).padStart(2, "0") + ":" + m
+    : ((h % 12) || 12) + ":" + m + (h < 12 ? " AM" : " PM");
+  return {time, date: DAYS[d.getDay()] + " " + d.getDate() + " " + MONTHS_LONG[d.getMonth()]};
+}
+function scheduleClock(render) {
+  render();
+  const ms = 60000 - (Date.now() % 60000) + 20;
+  setTimeout(() => scheduleClock(render), ms);
+}
+// ---- end theme block ----
+
+const theme = applyTheme(DATA && DATA.theme, DATA && DATA.wallpaperSrc);
+
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch (e) { return ""; }
+}
+// Only web addresses become links from this page, whatever the data says.
+function webUrl(url) {
+  return typeof url === "string" && /^https?:\/\//i.test(url) ? url : null;
+}
+function el(tag, attributes, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attributes || {})) {
+    if (key === "text") node.textContent = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...children.filter(c => c !== null && c !== undefined));
+  return node;
+}
+function link(item, kind) {
+  const url = webUrl(item.url);
+  if (!url) return null;
+  const title = item.title || hostOf(url) || url;
+  const a = document.createElement("a");
+  a.href = url;
+  a.className = kind;
+  a.title = url;
+  const letter = (hostOf(url) || title).charAt(0).toUpperCase();
+  if (kind === "chip") {
+    a.append(el("span", {text: title}));
+  } else {
+    a.append(el("span", {class: "mark", "aria-hidden": "true", text: letter}),
+      el("span", {class: "label", text: title}), el("span", {class: "host", text: hostOf(url)}));
+  }
+  return a;
+}
+
+// Turns what was typed into an address, or a search when it is not one.
+function destination(text) {
+  const typed = text.trim();
+  if (!typed) return null;
+  if (/^https?:\/\/\S+$/i.test(typed)) return typed;
+  if (!/\s/.test(typed) && /^(localhost(:\d+)?(\/\S*)?|[^\s/]+\.[a-z]{2,}(:\d+)?(\/\S*)?)$/i.test(typed)) {
+    return "https://" + typed;
+  }
+  return SEARCH.replace("%s", encodeURIComponent(typed));
+}
+
+const q = document.getElementById("q");
+document.getElementById("form").addEventListener("submit", event => {
+  event.preventDefault();
+  const url = destination(q.value);
+  if (url) location.href = url;
+});
+
+// The Customise page lives in the browser UI. This page asks the core to open it.
+document.getElementById("customise").addEventListener("click", () => {
+  console.log("\u0001" + JSON.stringify({cmd: "panel", name: "customise"}));
+});
+
+// ---- Layout. A layout stores each widget as fractions of the stage, so it fits any window size. ----
+// Saved through the core as {cmd: "layout", layout}. A null layout means the default.
+const GRID = {cols: 12, rows: 24};
+const WIDGETS = {
+  clock:     {label: "Clock",      minW: 220, minH: 110, cells: [3, 1, 6, 5]},
+  search:    {label: "Search",     minW: 260, minH: 84,  cells: [3, 7, 6, 3]},
+  topSites:  {label: "Top sites",  minW: 300, minH: 150, cells: [2, 11, 8, 9]},
+  asleep:    {label: "Asleep tabs", minW: 260, minH: 96, cells: [2, 21, 3, 3]},
+  bookmarks: {label: "Bookmarks",  minW: 260, minH: 72,  cells: [6, 21, 4, 3]},
+};
+const WIDGET_IDS = Object.keys(WIDGETS);
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function defaultLayout() {
+  const widgets = {};
+  for (const id of WIDGET_IDS) {
+    const [c, r, w, h] = WIDGETS[id].cells;
+    widgets[id] = {x: c / GRID.cols, y: r / GRID.rows, w: w / GRID.cols, h: h / GRID.rows};
+  }
+  return {version: 1, mode: "grid", widgets};
+}
+function normaliseLayout(raw) {
+  const base = defaultLayout();
+  if (!raw || typeof raw !== "object" || raw.version !== 1) return base;
+  const widgets = {};
+  for (const id of WIDGET_IDS) {
+    const f = raw.widgets && typeof raw.widgets[id] === "object" ? raw.widgets[id] : {};
+    const b = base.widgets[id];
+    const w = clamp(typeof f.w === "number" ? f.w : b.w, 0.01, 1), h = clamp(typeof f.h === "number" ? f.h : b.h, 0.01, 1);
+    widgets[id] = {w, h, x: clamp(typeof f.x === "number" ? f.x : b.x, 0, 1 - w), y: clamp(typeof f.y === "number" ? f.y : b.y, 0, 1 - h)};
+  }
+  return {version: 1, mode: raw.mode === "free" ? "free" : "grid", widgets};
+}
+
+let layout = normaliseLayout(DATA && DATA.layout);
+const stage = document.getElementById("stage");
+const nodes = {};
+for (const node of document.querySelectorAll("[data-w]")) nodes[node.dataset.w] = node;
+function stageSize() { return {w: stage.clientWidth, h: stage.clientHeight}; }
+
+// Pixel rectangle for a widget, clamped so it stays inside the stage and never shrinks below its minimum.
+// On a window smaller than the minimum the widget fills the stage instead.
+function clampPx(id, r) {
+  const s = stageSize(), d = WIDGETS[id];
+  const w = clamp(r.w, Math.min(d.minW, s.w), s.w), h = clamp(r.h, Math.min(d.minH, s.h), s.h);
+  return {x: clamp(r.x, 0, s.w - w), y: clamp(r.y, 0, s.h - h), w, h};
+}
+function pxOf(id) {
+  const s = stageSize(), f = layout.widgets[id];
+  return {x: f.x * s.w, y: f.y * s.h, w: f.w * s.w, h: f.h * s.h};
+}
+function paint(id, r) {
+  const style = nodes[id].style;
+  style.left = r.x + "px"; style.top = r.y + "px"; style.width = r.w + "px"; style.height = r.h + "px";
+}
+function place() {
+  for (const id of WIDGET_IDS) paint(id, clampPx(id, pxOf(id)));
+}
+// Grid mode snaps to 12 columns and 24 rows; free mode keeps the exact fractions.
+function snap(f) {
+  const c = GRID.cols, r = GRID.rows;
+  const w = clamp(Math.round(f.w * c), 1, c), h = clamp(Math.round(f.h * r), 1, r);
+  const x = clamp(Math.round(f.x * c), 0, c - w), y = clamp(Math.round(f.y * r), 0, r - h);
+  return {x: x / c, y: y / r, w: w / c, h: h / r};
+}
+function store(id, px) {
+  const s = stageSize();
+  const f = {x: px.x / s.w, y: px.y / s.h, w: px.w / s.w, h: px.h / s.h};
+  let next = layout.mode === "grid" ? snap(f) : f;
+  next = {x: clamp(next.x, 0, 1 - next.w), y: clamp(next.y, 0, 1 - next.h), w: next.w, h: next.h};
+  layout.widgets[id] = next;
+  place();
+  describe(id);
+  scheduleSave();
+}
+let saveTimer = 0;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => console.log("\u0001" + JSON.stringify({cmd: "layout", layout})), 250);
+}
+function describe(id) {
+  const f = layout.widgets[id];
+  const col = Math.round(f.x * GRID.cols) + 1, row = Math.round(f.y * GRID.rows) + 1;
+  const where = layout.mode === "grid" ? "column " + col + ", row " + row
+    : Math.round(f.x * 100) + "% across, " + Math.round(f.y * 100) + "% down";
+  document.getElementById("edit-status").textContent = WIDGETS[id].label + ": " + where + ". Size " +
+    Math.round(f.w * 100) + "% by " + Math.round(f.h * 100) + "%.";
+}
+
+// Keyboard: arrows move one step (a grid cell, or 1% in free mode); with Shift they resize.
+function nudge(id, dx, dy, dw, dh) {
+  const f = layout.widgets[id], s = stageSize();
+  const grid = layout.mode === "grid";
+  const sx = grid ? 1 / GRID.cols : 0.01, sy = grid ? 1 / GRID.rows : 0.01;
+  const px = clampPx(id, {x: (f.x + dx * sx) * s.w, y: (f.y + dy * sy) * s.h, w: (f.w + dw * sx) * s.w, h: (f.h + dh * sy) * s.h});
+  store(id, px);
+}
+function onWidgetKey(event, id) {
+  if (!document.body.classList.contains("editing")) return;
+  const keys = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+  if (event.key === "Escape") { event.preventDefault(); setEditing(false); document.getElementById("edit-toggle").focus(); return; }
+  if (!(event.key in keys)) return;
+  event.preventDefault();
+  const [dx, dy] = keys[event.key];
+  if (event.shiftKey) nudge(id, 0, 0, dx, dy); else nudge(id, dx, dy, 0, 0);
+}
+
+// Pointer: drag a widget by its body, or resize it from the corner grip. Escape cancels a drag.
+function beginPointer(event, id, resizing) {
+  if (!document.body.classList.contains("editing") || event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const node = nodes[id];
+  node.focus();
+  // Capture keeps the drag when the pointer leaves the widget. Synthetic events have no capture, so ignore that failure.
+  try { node.setPointerCapture(event.pointerId); } catch (e) { /* not an active pointer */ }
+  const origin = pxOf(id), start = {x: event.clientX, y: event.clientY};
+  let current = origin;
+  node.classList.add("dragging");
+  const finish = () => {
+    node.removeEventListener("pointermove", move);
+    node.removeEventListener("pointerup", up);
+    node.removeEventListener("pointercancel", cancel);
+    document.removeEventListener("keydown", abort);
+    node.classList.remove("dragging");
+  };
+  const move = ev => {
+    const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+    current = resizing ? clampPx(id, {x: origin.x, y: origin.y, w: origin.w + dx, h: origin.h + dy})
+      : clampPx(id, {x: origin.x + dx, y: origin.y + dy, w: origin.w, h: origin.h});
+    paint(id, current);
+  };
+  const up = () => { finish(); store(id, current); };
+  const cancel = () => { finish(); place(); };
+  const abort = ev => { if (ev.key === "Escape") { finish(); place(); } };
+  node.addEventListener("pointermove", move);
+  node.addEventListener("pointerup", up);
+  node.addEventListener("pointercancel", cancel);
+  document.addEventListener("keydown", abort);
+}
+
+function setEditing(on) {
+  document.body.classList.toggle("editing", on);
+  const toggle = document.getElementById("edit-toggle");
+  toggle.setAttribute("aria-pressed", String(on));
+  for (const id of WIDGET_IDS) {
+    const node = nodes[id];
+    if (on && !node.hidden) {
+      node.tabIndex = 0;
+      node.setAttribute("role", "group");
+      node.setAttribute("aria-label", WIDGETS[id].label + ". Arrow keys move, Shift with arrow keys resizes, Escape leaves.");
+    } else {
+      node.removeAttribute("tabindex");
+      node.removeAttribute("role");
+      node.removeAttribute("aria-label");
+    }
+  }
+  document.getElementById("mode-free").setAttribute("aria-pressed", String(layout.mode === "free"));
+  document.getElementById("mode-grid").setAttribute("aria-pressed", String(layout.mode === "grid"));
+  document.getElementById("edit-status").textContent = on ? "Drag a widget or use the arrow keys. Escape leaves." : "";
+}
+function setMode(mode) {
+  if (layout.mode === mode) return;
+  layout.mode = mode;
+  if (mode === "grid") for (const id of WIDGET_IDS) layout.widgets[id] = snap(layout.widgets[id]);
+  place();
+  setEditing(document.body.classList.contains("editing"));
+  scheduleSave();
+}
+
+for (const id of WIDGET_IDS) {
+  const node = nodes[id];
+  node.addEventListener("pointerdown", event => beginPointer(event, id, !!(event.target.classList && event.target.classList.contains("grip"))));
+  node.addEventListener("keydown", event => onWidgetKey(event, id));
+}
+document.getElementById("edit-toggle").addEventListener("click", () => {
+  const on = !document.body.classList.contains("editing");
+  setEditing(on);
+  if (on) nodes[WIDGET_IDS.find(id => !nodes[id].hidden) || "search"].focus();
+});
+document.getElementById("done-edit").addEventListener("click", () => { setEditing(false); document.getElementById("edit-toggle").focus(); });
+document.getElementById("mode-free").addEventListener("click", () => setMode("free"));
+document.getElementById("mode-grid").addEventListener("click", () => setMode("grid"));
+document.getElementById("reset-layout").addEventListener("click", () => {
+  layout = defaultLayout();
+  place();
+  setEditing(true);
+  document.getElementById("edit-status").textContent = "Layout reset to the default.";
+  clearTimeout(saveTimer);
+  console.log("\u0001" + JSON.stringify({cmd: "layout", layout: null}));
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && document.body.classList.contains("editing") && !event.target.closest("input")) setEditing(false);
+});
+
+if (window.ResizeObserver) new ResizeObserver(place).observe(stage);
+window.addEventListener("resize", place);
+
+// Widgets shown: each follows its switch in Customise. Asleep tabs and the search need data to show.
+const engine = DATA && DATA.engine;
+document.getElementById("engine").textContent = engine ? "Searching with " + engine : "";
+q.placeholder = engine ? "Search " + engine + " or enter address" : "Search or enter address";
+document.getElementById("search-box").hidden = !theme.home.search;
+
+// Clock: the text changes once a minute. Nothing animates.
+if (theme.home.clock) {
+  const timeEl = document.getElementById("time");
+  const dateEl = document.getElementById("date");
+  nodes.clock.hidden = false;
+  scheduleClock(() => {
+    const c = clockText(theme.home.clock24);
+    timeEl.textContent = c.time;
+    dateEl.textContent = c.date;
+  });
+}
+
+// Asleep tabs come first: they are the feature, and opening one wakes it.
+const asleep = ((DATA && DATA.asleep) || []).map(item => link(item, "chip")).filter(Boolean);
+if (theme.home.asleep && asleep.length) {
+  document.getElementById("asleep").append(...asleep.slice(0, 24));
+  document.getElementById("asleep-count").textContent = String(asleep.length);
+  nodes.asleep.hidden = false;
+}
+
+if (theme.home.topSites) {
+  const tops = ((DATA && DATA.top) || []).map(item => link(item, "tile")).filter(Boolean);
+  const topBox = document.getElementById("top");
+  if (tops.length) {
+    topBox.append(...tops.slice(0, 12));
+  } else {
+    topBox.replaceWith(el("div", {class: "empty"},
+      el("span", {class: "mark", "aria-hidden": "true", text: "+"}),
+      el("span", {}, el("b", {text: "No top sites yet"}), "Sites you visit often appear here as large tiles.")));
+  }
+  nodes.topSites.hidden = false;
+}
+
+if (theme.home.bookmarks) {
+  const marks = ((DATA && DATA.bookmarks) || []).map(item => link(item, "item")).filter(Boolean);
+  const bookmarks = document.getElementById("bookmarks");
+  if (marks.length) {
+    bookmarks.append(...marks.slice(0, 12));
+    document.getElementById("bookmarks-summary").textContent = "Bookmarks (" + marks.length + ")";
+  } else {
+    bookmarks.append(el("p", {class: "none", text: "No bookmarks yet. Press the star in the address bar to save a page."}));
+  }
+  nodes.bookmarks.hidden = false;
+}
+
+place();
+</script>
+</body></html>

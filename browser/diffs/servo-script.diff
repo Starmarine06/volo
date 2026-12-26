@@ -1,0 +1,136 @@
+diff -ruN --strip-trailing-cr upstream/servo-script-0.9.0/dom/html/embedded_content/htmlmediaelement.rs patched/servo-script/dom/html/embedded_content/htmlmediaelement.rs
+--- upstream/servo-script-0.9.0/dom/html/embedded_content/htmlmediaelement.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-script/dom/html/embedded_content/htmlmediaelement.rs	2026-12-26 21:34:57.813288400 +0530
+@@ -4048,6 +4048,8 @@
+     /// request if range requests are not supported. Seek requests set it
+     /// to the required position (in bytes).
+     content_length_to_discard: u64,
++    /// The byte offset this request started from.
++    start_offset: u64,
+ }
+ 
+ impl FetchResponseListener for HTMLMediaElementFetchListener {
+@@ -4116,6 +4118,18 @@
+             }
+         }
+ 
++        // Streaming playlists use relative links, so the player needs the final address.
++        if let Some(metadata) = metadata.as_ref() {
++            element
++                .player
++                .borrow()
++                .as_ref()
++                .unwrap()
++                .lock()
++                .unwrap()
++                .set_source_url(metadata.final_url.as_str());
++        }
++
+         // Explicit media player initialization with live/seekable source.
+         if let Err(e) = element
+             .player
+@@ -4213,6 +4227,27 @@
+     ) {
+         let element = self.element.root();
+ 
++        // A response that ends before the length the server announced was cut short. Ending the
++        // stream here makes the demuxer stop at that byte, so resume from where it stopped.
++        let received_to = self.start_offset + self.fetched_content_length;
++        let fetch_still_active = element
++            .current_fetch_context
++            .borrow()
++            .as_ref()
++            .is_some_and(|context| context.cancel_reason().is_none());
++        if status.is_ok() &&
++            self.fetched_content_length != 0 &&
++            fetch_still_active &&
++            let Some(expected_content_length) = self.expected_content_length &&
++            received_to < expected_content_length
++        {
++            element.fetch_request(cx, Some(received_to), None);
++            // The new data source starts locked. Unlocking it lets the data that follows reach the
++            // player without waiting for a need-data event that may never come.
++            element.playback_need_data();
++            return;
++        }
++
+         // <https://html.spec.whatwg.org/multipage/#media-data-processing-steps-list>
+         if status.is_ok() && self.fetched_content_length != 0 {
+             // => "Once the entire media resource has been fetched..."
+@@ -4328,6 +4363,7 @@
+             expected_content_length: None,
+             fetched_content_length: 0,
+             content_length_to_discard: offset,
++            start_offset: offset,
+         }
+     }
+ }
+diff -ruN --strip-trailing-cr upstream/servo-script-0.9.0/dom/html/form_controls/htmlselectelement.rs patched/servo-script/dom/html/form_controls/htmlselectelement.rs
+--- upstream/servo-script-0.9.0/dom/html/form_controls/htmlselectelement.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-script/dom/html/form_controls/htmlselectelement.rs	2026-12-23 21:29:57.630084800 +0530
+@@ -1025,7 +1025,7 @@
+     fn handle_event(&self, cx: &mut js::context::JSContext, event: &Event) {
+         self.super_type().unwrap().handle_event(cx, event);
+         if let Some(event) = event.downcast::<FocusEvent>() &&
+-            *event.upcast::<Event>().type_() != *"blur"
++            *event.upcast::<Event>().type_() == *"blur"
+         {
+             self.owner_document()
+                 .embedder_controls()
+diff -ruN --strip-trailing-cr upstream/servo-script-0.9.0/dom/servoparser/mod.rs patched/servo-script/dom/servoparser/mod.rs
+--- upstream/servo-script-0.9.0/dom/servoparser/mod.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-script/dom/servoparser/mod.rs	2026-12-26 10:47:13.516689500 +0530
+@@ -10,8 +10,6 @@
+ use std::rc::Rc;
+ use std::sync::Arc;
+ 
+-use base64::Engine as _;
+-use base64::engine::general_purpose;
+ use bytes::Bytes;
+ use content_security_policy::sandboxing_directive::SandboxingFlagSet;
+ #[cfg(feature = "devtools")]
+@@ -113,6 +111,25 @@
+ use encoding::{NetworkDecoderState, NetworkSink};
+ pub(crate) use html::serialize_html_fragment;
+ 
++/// The certificate error page. It replaces the bundled `badcert.html`, which had an
++/// "Allow certificate" button that posted the process-wide secret.
++const BAD_CERT_PAGE: &str = r#"<html>
++<head>
++<title>Certificate error</title>
++</head>
++<body>
++  <p>${reason}</p>
++  <button id="leave" onclick="history.back()">Go back (recommended)</button>
++</body>
++</html>"#;
++
++fn escape_html(text: &str) -> String {
++    text.replace('&', "&amp;")
++        .replace('<', "&lt;")
++        .replace('>', "&gt;")
++        .replace('"', "&quot;")
++}
++
+ #[dom_struct]
+ /// The parser maintains two input streams: one for input from script through
+ /// document.write(), and one for input from network.
+@@ -1552,14 +1569,10 @@
+         // and navigationParams's user involvement.
+         if let Some(error) = error {
+             let page = match error {
+-                NetworkError::SslValidation(reason, bytes) => {
+-                    let bytes_resource = resources::read_bytes(Resource::BadCertHTML);
+-                    let page = str::from_utf8(bytes_resource.as_ref())
+-                        .expect("BadCertHTML Resource not valid utf8");
+-                    let page = page.replace("${reason}", &reason);
+-                    let encoded_bytes = general_purpose::STANDARD_NO_PAD.encode(bytes);
+-                    let page = page.replace("${bytes}", encoded_bytes.as_str());
+-                    page.replace("${secret}", &net_traits::PRIVILEGED_SECRET.to_string())
++                // No override button here. A page must never be able to accept a certificate,
++                // because a frame that reads anything from this page could then add an override.
++                NetworkError::SslValidation(reason, _bytes) => {
++                    BAD_CERT_PAGE.replace("${reason}", &escape_html(&reason))
+                 },
+                 NetworkError::BlobURLStoreError(reason) |
+                 NetworkError::WebsocketConnectionFailure(reason) |

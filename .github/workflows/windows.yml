@@ -1,0 +1,148 @@
+name: windows
+
+# Runs the browser crate's unit tests and builds browser.exe on a hosted Windows runner.
+# Only cargo unit tests run here.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  # Cargo only fills [env] entries
+  # that are unset, so these paths are set here.
+  CARGO_TARGET_DIR: ${{ github.workspace }}\target
+  CARGO_BUILD_JOBS: ${{ github.event.repository.private && '2' || '4' }}
+  PKG_CONFIG: C:\gstreamer\1.0\msvc_x86_64\bin\pkg-config.exe
+  PKG_CONFIG_PATH: C:\gstreamer\1.0\msvc_x86_64\lib\pkgconfig
+  GSTREAMER_1_0_ROOT_MSVC_X86_64: C:\gstreamer\1.0\msvc_x86_64\
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+  GST_VERSION: "1.22.12"
+
+jobs:
+  unit-tests:
+    name: browser unit tests and build
+    # Hosted runner specs (GitHub docs): public repo 4 vCPU / 16 GB / 14 GB SSD;
+    # private repo 2 vCPU / 8 GB / 14 GB SSD. Job limit is 6 hours.
+    runs-on: windows-2025
+    timeout-minutes: 360
+    defaults:
+      run:
+        working-directory: browser
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Disk space before build
+        shell: pwsh
+        run: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}, @{n='UsedGB';e={[math]::Round($_.Used/1GB,1)}}
+
+      # Installers are about 340 MB together. Caching them avoids re-downloading each run.
+      - name: Cache GStreamer installers
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\gst-msi
+          key: gstreamer-${{ env.GST_VERSION }}-msvc-x86_64-installers
+
+      - name: Download GStreamer 1.22.12 MSVC runtime and devel kit
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'gst-msi'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $base = "https://gstreamer.freedesktop.org/data/pkg/windows/$env:GST_VERSION/msvc"
+          foreach ($f in "gstreamer-1.0-msvc-x86_64-$env:GST_VERSION.msi", "gstreamer-1.0-devel-msvc-x86_64-$env:GST_VERSION.msi") {
+            $dest = Join-Path $dir $f
+            if (-not (Test-Path $dest)) {
+              Invoke-WebRequest -Uri "$base/$f" -OutFile $dest -UseBasicParsing
+            }
+            # Record the hash so it can be pinned once the owner has checked it against the site.
+            Write-Host "$f SHA256 $((Get-FileHash $dest -Algorithm SHA256).Hash)"
+          }
+
+      - name: Install GStreamer runtime and devel kit
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'gst-msi'
+          $prefix = 'C:\gstreamer\1.0\msvc_x86_64\'
+          foreach ($f in "gstreamer-1.0-msvc-x86_64-$env:GST_VERSION.msi", "gstreamer-1.0-devel-msvc-x86_64-$env:GST_VERSION.msi") {
+            $args = @('/i', "`"$(Join-Path $dir $f)`"", '/qn', '/norestart', 'ADDLOCAL=ALL', "INSTALLDIR=`"$prefix`"")
+            $p = Start-Process msiexec.exe -ArgumentList $args -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "msiexec failed for $f with exit code $($p.ExitCode)" }
+          }
+          if (-not (Test-Path "$prefix\bin\pkg-config.exe")) { throw 'pkg-config.exe missing after GStreamer install' }
+          "$prefix\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install LLVM (libclang for bindgen) and NASM
+        shell: pwsh
+        run: |
+          choco install llvm nasm -y --no-progress
+          if (-not (Test-Path "$env:LIBCLANG_PATH\libclang.dll")) { throw 'libclang.dll not found under LIBCLANG_PATH' }
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      # Only the registry and git checkouts are cached. A servo release target is far larger
+      # than the 10 GB per-repo cache limit, and caching it would evict the other caches.
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-windows-${{ hashFiles('browser/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-windows-
+
+      - name: Check tool versions
+        shell: bash
+        run: |
+          rustc -Vv
+          cargo -V
+          "$PKG_CONFIG" --version
+          pkg-config --modversion gstreamer-1.0 || true
+
+      - name: Unit tests for the browser crate
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p browser --release --locked 2>&1 | tee "$RUNNER_TEMP/browser-tests.log"
+
+      - name: Build browser.exe
+        shell: bash
+        run: cargo build -p browser --release --locked
+
+      - name: Disk space after build
+        if: always()
+        shell: pwsh
+        run: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
+
+      - name: Copy test log next to the binary
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:CARGO_TARGET_DIR\release" | Out-Null
+          if (Test-Path "$env:RUNNER_TEMP\browser-tests.log") {
+            Copy-Item "$env:RUNNER_TEMP\browser-tests.log" "$env:CARGO_TARGET_DIR\release\browser-tests.log"
+          }
+
+      # Free plans get 500 MB of artifact storage per account. Keep retention short.
+      - name: Upload browser.exe and test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-windows-release
+          path: |
+            ${{ github.workspace }}\target\release\browser.exe
+            ${{ github.workspace }}\target\release\browser-tests.log
+          if-no-files-found: warn
+          retention-days: 3

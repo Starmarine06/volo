@@ -1,0 +1,12 @@
+diff -ruN --strip-trailing-cr upstream/servo-constellation-traits-0.9.0/lib.rs patched/servo-constellation-traits/lib.rs
+--- upstream/servo-constellation-traits-0.9.0/lib.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-constellation-traits/lib.rs	2026-12-26 22:25:05.835070900 +0530
+@@ -49,6 +49,8 @@
+ pub enum EmbedderToConstellationMessage {
+     /// Exit the constellation.
+     Exit,
++    /// Write cookies, the auth cache and the HSTS list to the profile now, without shutting down.
++    FlushPersistentState,
+     /// Whether to allow script to navigate.
+     AllowNavigationResponse(PipelineId, bool),
+     /// Request to load a page, with optionally additional data in [`URLRequest`].
