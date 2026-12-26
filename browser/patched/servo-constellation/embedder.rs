@@ -28,6 +28,8 @@ pub enum ConstellationToEmbedderMsg {
     InputEventsHandled(WebViewId, Vec<InputEventOutcome>),
     /// A `WebView` was destroyed.
     WebViewClosed(WebViewId),
+    /// The top-level document of a web view failed to load: the failure kind and the URL.
+    LoadFailed(WebViewId, net_traits::NetworkFailureKind, String),
     /// Inform the embedding layer that a JavaScript evaluation has
     /// finished with the given result.
     FinishJavaScriptEvaluation(

@@ -668,6 +668,8 @@ pub enum ConstellationInterest {
 /// Messages from the script to the constellation.
 #[derive(Deserialize, IntoStaticStr, Serialize)]
 pub enum ScriptToConstellationMessage {
+    /// The top-level document of a web view failed to load: the failure kind and the URL.
+    MainFrameLoadFailed(net_traits::NetworkFailureKind, String),
     ServiceWorkerStateUpdateDone(ServiceWorkerId, PipelineId),
     ServiceWorkerAlgorithm(ServiceWorkerAlgorithm),
     /// Request to complete the transfer of a set of ports to a router.

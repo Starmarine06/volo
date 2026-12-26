@@ -57,11 +57,10 @@
   ::-webkit-scrollbar-thumb { background:var(--scroll); border-radius:5px; border:3px solid transparent; background-clip:padding-box; }
   ::-webkit-scrollbar-track { background:transparent; }
 
-  /* Icons paint from --ico, set on the icon or its nearest container. Servo does not reliably
-     inherit colour into SVG icons inside buttons, so the stroke is set on the icon itself. */
-  svg.ico { --ico:var(--text); width:16px; height:16px; flex:none; fill:none; stroke:var(--ico); stroke-width:1.5;
-            stroke-linecap:round; stroke-linejoin:round; }
-  svg.ico .solid { fill:currentColor; stroke:none; }
+  /* Icons are CSS masks: a span whose background is --ico, shaped by the icon's SVG. Inline SVG icons
+     went blank in Servo when the tools card opened (the stock preferences did not change that), so
+     the drawing is a mask that is repainted with the page. Colour comes from --ico on the icon or its container. */
+  .ico { --ico:var(--text); width:16px; height:16px; flex:none; display:inline-block; background-color:var(--ico); }
 
   button { background:none; border:0; border-radius:var(--r); cursor:default; }
   button:disabled { opacity:.4; }
@@ -121,7 +120,7 @@
     font-weight:600; letter-spacing:.01em; text-wrap:balance;
   }
   .hint, .note, .rsub, .durl { text-wrap:pretty; }
-  .fav svg.ico { width:14px; height:14px; --ico:var(--dim); }
+  .fav.ico, .fav .ico { width:14px; height:14px; --ico:var(--dim); }
   .tab.asleep .fav { opacity:.5; }
   .tab .name { flex:1 1 auto; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   .tab.asleep .name { color:var(--dim); font-style:italic; }
@@ -130,7 +129,7 @@
             align-items:center; justify-content:center; color:var(--dim); --ico:var(--dim); opacity:0; }
   .tab:hover .x, .tab.active .x, .tab:focus .x, .tab .x:focus-visible { opacity:1; }
   .tab .x:hover { background:var(--press); color:var(--text); --ico:var(--text); }
-  .tab .x svg.ico { width:12px; height:12px; }
+  .tab .x .ico { width:12px; height:12px; }
   .spin { width:13px; height:13px; border-radius:50%; border:2px solid var(--track); border-top-color:var(--accent);
           animation:spin .8s linear infinite; }
   #new { flex:none; display:flex; align-items:center; color:var(--dim); --ico:var(--dim); border-radius:var(--r); height:30px; width:30px;
@@ -257,7 +256,7 @@
   .rstate { color:var(--dim); font-size:12px; margin-right:8px; white-space:nowrap; }
   .row .fav { margin-right:12px; }
   .row .fav.letter { width:24px; height:24px; font-size:12px; border-radius:var(--r-s); }
-  .row .fav svg.ico { width:16px; height:16px; }
+  .row .fav .ico { width:16px; height:16px; }
   .dpage { align-items:flex-start; }
   .dpage .dicon { margin-top:8px; }
   .dpage .rowmain { align-items:flex-start; }
@@ -373,9 +372,11 @@
   .wbtn:hover { background:var(--hover); }
   .wbtn:active { background:var(--press); }
   .wbtn.close:hover { background:var(--danger); color:#fff; --ico:#fff; }
-  .wbtn svg.ico { width:12px; height:12px; }
+  .wbtn .ico { width:12px; height:12px; }
   #dragspace { flex:1 1 0; min-width:40px; height:36px; }
-  body.vertical #dragspace { display:none; }
+  /* Side tabs: the controls sit in a row at the top of the column, and the drag strip fills the space under the list. */
+  body.vertical #winctl { order:-1; width:100%; margin:0 0 4px; justify-content:flex-end; }
+  body.vertical #dragspace { flex:1 0 36px; min-width:0; width:100%; }
   /* Wallpaper preview in Customise: the same sky, sun and stripes as the new tab page, drawn small. */
   .skypv { position:relative; height:96px; margin:0 0 14px; border-radius:var(--r-lg); overflow:hidden; border:1px solid var(--line); }
   .skypv-sun { position:absolute; transform:translate(-50%, -50%); border-radius:50%; aspect-ratio:1 / 1; }
@@ -497,8 +498,14 @@ const ICONS = {
 function icon(name, cls) {
   const holder = document.createElement("template");
   // Drawing attributes, not only CSS: Servo does not apply the stylesheet's fill and stroke to these shapes.
-  holder.innerHTML = '<svg viewBox="0 0 16 16" class="ico ' + (cls || "") + '" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[name] || "") + "</svg>";
-  return holder.content.firstElementChild;
+  holder.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[name] || "").replace(/class="solid"/g, 'fill="#000"') + "</svg>";
+  const shape = 'url("data:image/svg+xml;utf8,' + encodeURIComponent(holder.innerHTML) + '")';
+  const span = document.createElement("span");
+  span.className = "ico " + (cls || "");
+  span.setAttribute("aria-hidden", "true");
+  span.style.webkitMask = shape + " center / contain no-repeat";
+  span.style.mask = shape + " center / contain no-repeat";
+  return span;
 }
 
 function el(tag, attributes, ...children) {
@@ -892,7 +899,7 @@ function renderTabs() {
 function renderWindow() {
   const box = $("winctl");
   const w = state.window || {};
-  const show = !!w.custom && !document.body.classList.contains("vertical");
+  const show = !!w.custom;
   box.hidden = !show;
   if (!show) { box.textContent = ""; return; }
   setChildren(box,
@@ -1610,6 +1617,10 @@ function settingsContent(panel, match, nothing) {
       ["Vertical tabs", "Show tabs in a list down the left side", toggle("vertical_tabs", s.vertical_tabs, "Vertical tabs")],
       ["Sleeping tabs", "Unload tabs you have not looked at, to save memory",
         choose("sleep_minutes", s.sleep_minutes, "Sleeping tabs", [["Never", 0], ["After 5 minutes", 5], ["After 30 minutes", 30], ["After 2 hours", 120]])],
+    ]],
+    ["Window", [
+      ["Borderless window", "Draw the minimise, maximise and close controls in the browser. Off brings back the system title bar",
+        toggle("custom_window", s.custom_window !== false, "Borderless window")],
     ]],
     ["Startup", [
       ["Reopen tabs at startup", "Open the tabs you had open last time", toggle("restore_session", s.restore_session, "Reopen tabs at startup")],

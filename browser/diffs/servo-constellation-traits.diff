@@ -1,3 +1,15 @@
+diff -ruN --strip-trailing-cr upstream/servo-constellation-traits-0.9.0/from_script_message.rs patched/servo-constellation-traits/from_script_message.rs
+--- upstream/servo-constellation-traits-0.9.0/from_script_message.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-constellation-traits/from_script_message.rs	2026-12-26 23:15:29.576181500 +0530
+@@ -668,6 +668,8 @@
+ /// Messages from the script to the constellation.
+ #[derive(Deserialize, IntoStaticStr, Serialize)]
+ pub enum ScriptToConstellationMessage {
++    /// The top-level document of a web view failed to load: the failure kind and the URL.
++    MainFrameLoadFailed(net_traits::NetworkFailureKind, String),
+     ServiceWorkerStateUpdateDone(ServiceWorkerId, PipelineId),
+     ServiceWorkerAlgorithm(ServiceWorkerAlgorithm),
+     /// Request to complete the transfer of a set of ports to a router.
 diff -ruN --strip-trailing-cr upstream/servo-constellation-traits-0.9.0/lib.rs patched/servo-constellation-traits/lib.rs
 --- upstream/servo-constellation-traits-0.9.0/lib.rs	2006-07-24 06:51:28.000000000 +0530
 +++ patched/servo-constellation-traits/lib.rs	2026-12-26 22:25:05.835070900 +0530

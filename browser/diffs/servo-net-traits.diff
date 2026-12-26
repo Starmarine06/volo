@@ -1,6 +1,6 @@
 diff -ruN --strip-trailing-cr upstream/servo-net-traits-0.9.0/lib.rs patched/servo-net-traits/lib.rs
 --- upstream/servo-net-traits-0.9.0/lib.rs	2006-07-24 06:51:28.000000000 +0530
-+++ patched/servo-net-traits/lib.rs	2026-12-26 22:25:05.592870700 +0530
++++ patched/servo-net-traits/lib.rs	2026-12-26 23:19:23.365626700 +0530
 @@ -874,6 +874,8 @@
      /// Break the load handler loop, send a reply when done cleaning up local resources
      /// and exit
@@ -10,3 +10,80 @@ diff -ruN --strip-trailing-cr upstream/servo-net-traits-0.9.0/lib.rs patched/ser
      CollectMemoryReport(ReportsChan),
      RevokeTokenForFile(BlobTokenRevocationRequest),
      RefreshTokenForFile(BlobTokenRefreshRequest),
+@@ -1285,12 +1287,27 @@
+     pub data: CookieData,
+ }
+ 
++/// Coarse category of a transport failure, reported to the embedder for main-frame loads.
++#[derive(Clone, Copy, Debug, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
++pub enum NetworkFailureKind {
++    /// The host name could not be resolved.
++    Dns,
++    /// A connection to the host could not be established.
++    Connect,
++    /// The server's certificate was rejected.
++    Certificate,
++    /// Any other transport failure.
++    Other,
++}
++
+ /// Network errors that have to be exported out of the loaders
+ #[derive(Clone, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
+ pub enum NetworkError {
+     LoadCancelled,
+     /// SSL validation error, to be converted to Resource::BadCertHTML in the HTML parser.
+     SslValidation(String, Vec<u8>),
++    /// Transport failure with a coarse category. Rendered like `HttpError`.
++    TransportError(NetworkFailureKind, String),
+     /// Crash error, to be converted to Resource::Crash in the HTML parser.
+     Crash(String),
+     UnsupportedScheme,
+@@ -1369,6 +1386,7 @@
+                 write!(f, "Websocket connection failure: {}", s)
+             },
+             NetworkError::HttpError(s) => write!(f, "HTTP failure: {}", s),
++            NetworkError::TransportError(_, s) => write!(f, "HTTP failure: {}", s),
+             NetworkError::DecompressionError => write!(f, "Decompression error"),
+         }
+     }
+@@ -1399,11 +1417,39 @@
+         let error_string = error.to_string();
+         match certificate {
+             Some(certificate) => NetworkError::SslValidation(error_string, certificate.to_vec()),
+-            _ => NetworkError::HttpError(error_string),
++            _ => NetworkError::TransportError(classify_hyper_error(error), error_string),
+         }
+     }
+ }
+ 
++/// Classify a transport error from its whole source chain. The top-level hyper message is
++/// often only "client error (Connect)", so the cause text is needed.
++fn classify_hyper_error(error: &HyperError) -> NetworkFailureKind {
++    let mut chain = String::new();
++    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
++    while let Some(err) = source {
++        chain.push_str(&err.to_string());
++        chain.push(' ');
++        source = err.source();
++    }
++    let chain = chain.to_ascii_lowercase();
++    if chain.contains("dns") ||
++        chain.contains("failed to lookup") ||
++        chain.contains("no such host") ||
++        chain.contains("name or service not known") ||
++        chain.contains("nodename nor servname") ||
++        chain.contains("name resolution")
++    {
++        NetworkFailureKind::Dns
++    } else if chain.contains("certificate") {
++        NetworkFailureKind::Certificate
++    } else if error.is_connect() {
++        NetworkFailureKind::Connect
++    } else {
++        NetworkFailureKind::Other
++    }
++}
++
+ /// Normalize `slice`, as defined by
+ /// [the Fetch Spec](https://fetch.spec.whatwg.org/#concept-header-value-normalize).
+ pub fn trim_http_whitespace(mut slice: &[u8]) -> &[u8] {

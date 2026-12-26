@@ -1663,6 +1663,10 @@ where
         trace_script_msg!(content, "{source_pipeline_id}: {content:?}");
 
         match content {
+            ScriptToConstellationMessage::MainFrameLoadFailed(kind, url) => {
+                self.constellation_to_embedder_proxy
+                    .send(ConstellationToEmbedderMsg::LoadFailed(webview_id, kind, url));
+            },
             ScriptToConstellationMessage::CompleteMessagePortTransfer(router_id, ports) => {
                 self.handle_complete_message_port_transfer(router_id, ports);
             },

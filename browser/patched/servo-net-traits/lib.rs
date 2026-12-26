@@ -1287,12 +1287,27 @@ pub struct CookieAsyncResponse {
     pub data: CookieData,
 }
 
+/// Coarse category of a transport failure, reported to the embedder for main-frame loads.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
+pub enum NetworkFailureKind {
+    /// The host name could not be resolved.
+    Dns,
+    /// A connection to the host could not be established.
+    Connect,
+    /// The server's certificate was rejected.
+    Certificate,
+    /// Any other transport failure.
+    Other,
+}
+
 /// Network errors that have to be exported out of the loaders
 #[derive(Clone, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
 pub enum NetworkError {
     LoadCancelled,
     /// SSL validation error, to be converted to Resource::BadCertHTML in the HTML parser.
     SslValidation(String, Vec<u8>),
+    /// Transport failure with a coarse category. Rendered like `HttpError`.
+    TransportError(NetworkFailureKind, String),
     /// Crash error, to be converted to Resource::Crash in the HTML parser.
     Crash(String),
     UnsupportedScheme,
@@ -1371,6 +1386,7 @@ impl fmt::Debug for NetworkError {
                 write!(f, "Websocket connection failure: {}", s)
             },
             NetworkError::HttpError(s) => write!(f, "HTTP failure: {}", s),
+            NetworkError::TransportError(_, s) => write!(f, "HTTP failure: {}", s),
             NetworkError::DecompressionError => write!(f, "Decompression error"),
         }
     }
@@ -1401,8 +1417,36 @@ impl NetworkError {
         let error_string = error.to_string();
         match certificate {
             Some(certificate) => NetworkError::SslValidation(error_string, certificate.to_vec()),
-            _ => NetworkError::HttpError(error_string),
+            _ => NetworkError::TransportError(classify_hyper_error(error), error_string),
         }
+    }
+}
+
+/// Classify a transport error from its whole source chain. The top-level hyper message is
+/// often only "client error (Connect)", so the cause text is needed.
+fn classify_hyper_error(error: &HyperError) -> NetworkFailureKind {
+    let mut chain = String::new();
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(err) = source {
+        chain.push_str(&err.to_string());
+        chain.push(' ');
+        source = err.source();
+    }
+    let chain = chain.to_ascii_lowercase();
+    if chain.contains("dns") ||
+        chain.contains("failed to lookup") ||
+        chain.contains("no such host") ||
+        chain.contains("name or service not known") ||
+        chain.contains("nodename nor servname") ||
+        chain.contains("name resolution")
+    {
+        NetworkFailureKind::Dns
+    } else if chain.contains("certificate") {
+        NetworkFailureKind::Certificate
+    } else if error.is_connect() {
+        NetworkFailureKind::Connect
+    } else {
+        NetworkFailureKind::Other
     }
 }
 

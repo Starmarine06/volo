@@ -890,6 +890,11 @@ impl ServoInner {
                     webview.request_create_new(response_sender);
                 }
             },
+            ConstellationToEmbedderMsg::LoadFailed(webview_id, kind, url) => {
+                if let Some(webview) = self.get_webview_handle(webview_id) {
+                    webview.delegate().notify_load_failed(webview, kind, url);
+                }
+            },
             ConstellationToEmbedderMsg::WebViewClosed(webview_id) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
                     webview.delegate().notify_closed(webview);

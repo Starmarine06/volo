@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use servo::{
     AllowOrDenyRequest, AuthenticationRequest, ClipboardAction, ClipboardDelegate, ConsoleLogLevel,
     ContextMenuItem, CreateNewWebViewRequest, Cursor, DeviceIntPoint, DeviceIntRect, DeviceIntSize,
-    EmbedderControl, EventLoopWaker, InputEvent, JSValue, LoadStatus, MediaSessionEvent, RgbaImage,
+    EmbedderControl, EventLoopWaker, InputEvent, JSValue, LoadStatus, MediaSessionEvent, NetworkFailureKind, RgbaImage,
     MediaSessionPlaybackState, NavigationRequest, OffscreenRenderingContext, Opts, PermissionRequest,
     CookieSource, Preferences, PromptDialog, RenderingContext, SelectElement, SelectElementOptionOrOptgroup, Servo,
     ServoBuilder, SimpleDialog, StorageType, StringRequest, Theme, WebResourceLoad,
@@ -78,6 +78,8 @@ enum Event {
     Credentials(String, String),
     /// A finished screenshot of the page, or the reason it failed.
     Shot(Result<RgbaImage, String>),
+    /// The top-level page could not be loaded from the network.
+    LoadFailed(NetworkFailureKind, String),
 }
 
 struct Shared {
@@ -93,6 +95,67 @@ struct Shared {
     home_path: RefCell<String>,
     /// Tab id to the generation of its current view. A tab with no view has no entry.
     live: RefCell<std::collections::HashMap<u64, u64>>,
+}
+
+fn error_title(kind: NetworkFailureKind) -> &'static str {
+    match kind {
+        NetworkFailureKind::Certificate => "Your connection is not private",
+        NetworkFailureKind::Dns | NetworkFailureKind::Connect => "This site can't be reached",
+        NetworkFailureKind::Other => "This page could not be loaded",
+    }
+}
+
+/// Escapes text for an HTML body or a double-quoted attribute.
+fn escape_html(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '&' => "&amp;".to_owned(),
+            '<' => "&lt;".to_owned(),
+            '>' => "&gt;".to_owned(),
+            '"' => "&quot;".to_owned(),
+            '\'' => "&#39;".to_owned(),
+            other => other.to_string(),
+        })
+        .collect()
+}
+
+/// The browser's own error page as a data URL. Only the failed address is shown (as text), and
+/// a retry link is offered only for web addresses. Certificate failures get no way past the page.
+fn error_page(kind: NetworkFailureKind, url: &str) -> Option<Url> {
+    let advice = match kind {
+        NetworkFailureKind::Dns => "The address could not be found. Check it for typing mistakes.",
+        NetworkFailureKind::Connect => "The server did not answer. It may be down, or a firewall may be blocking it.",
+        NetworkFailureKind::Certificate => {
+            "The site's security certificate could not be verified, so the connection is not private. Someone may be intercepting it. Try again later."
+        }
+        NetworkFailureKind::Other => "Something went wrong while loading the page.",
+    };
+    let title = error_title(kind);
+    let retry = Url::parse(url)
+        .ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https"))
+        .map(|u| format!(r#"<p><a class="retry" href="{}">Try again</a></p>"#, escape_html(u.as_str())))
+        .unwrap_or_default();
+    let html = format!(
+        "<!DOCTYPE html><meta charset=utf-8><title>{title}</title>\
+         <style>body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;\
+         font-family:Segoe UI,system-ui,sans-serif;background:#14161c;color:#eceef3}}\
+         main{{max-width:560px;padding:32px}}h1{{font-size:26px;font-weight:600;margin:0 0 12px}}\
+         p{{line-height:1.5;color:#b4bac6}}code{{word-break:break-all;color:#8fb8ff}}\
+         a.retry{{display:inline-block;margin-top:8px;padding:8px 16px;border-radius:8px;background:#ffd23f;color:#14161c;text-decoration:none;font-weight:600}}</style>\
+         <main><h1>{title}</h1><p>{advice}</p><p><code>{}</code></p>{retry}</main>",
+        escape_html(url)
+    );
+    // Percent-encode everything except plain characters, so the page can be a data URL.
+    let mut encoded = String::with_capacity(html.len() * 2);
+    for byte in html.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Url::parse(&format!("data:text/html;charset=utf-8,{encoded}")).ok()
 }
 
 /// A local file that is not on this computer: a UNC share or a remote host. Loading one
@@ -131,6 +194,9 @@ impl WebViewDelegate for Delegate {
             self.shared.ui_frame.set(true);
         }
         self.shared.window.request_redraw();
+    }
+    fn notify_load_failed(&self, _: WebView, kind: NetworkFailureKind, url: String) {
+        self.push(Event::LoadFailed(kind, url));
     }
     fn notify_url_changed(&self, _: WebView, url: Url) {
         self.push(Event::Url(url));
@@ -326,6 +392,10 @@ struct Browser {
     ask: Option<Ask>,
     shared: Rc<Shared>,
     servo: Servo,
+    /// A page finished loading since the last flush, so cookies and login data may have changed.
+    flush_due: bool,
+    /// When the engine last wrote its cookies, auth cache and HSTS list. None before the first write.
+    last_flush: Option<Instant>,
     /// Scripts run in every web page, before the page's own: the media engineer's shims.
     user_scripts: Rc<UserContentManager>,
     window: Rc<Window>,
@@ -663,6 +733,7 @@ impl Browser {
             "downloads": self.downloads.snapshot(),
             "theme": self.store.settings.theme,
             "fullscreen": self.fullscreen,
+            "window": {"custom": self.store.settings.custom_window, "maximised": self.window.is_maximized()},
             // Rows the core has not wired yet are marked unavailable, so the card leaves them out.
             "tools": {
                 "screenshot": {"visible": true, "region": false, "full": false},
@@ -709,6 +780,12 @@ impl Browser {
                 self.command(json!({"cmd": "address"}));
             }
             "tool" => self.tool(&text("name")),
+            "window" => self.window_action(&text("action")),
+            "drag_window" => {
+                if self.store.settings.custom_window {
+                    let _ = self.window.drag_window();
+                }
+            }
             "close" => self.close(command["id"].as_u64().unwrap_or(self.active)),
             "reopen" => {
                 if let Some(tab) = self.closed.pop() {
@@ -963,6 +1040,11 @@ impl Browser {
             "firefox_identity" => settings.firefox_identity = on,
             "sleep_minutes" => settings.sleep_minutes = value.as_str().and_then(|v| v.parse().ok()).unwrap_or(30),
             "game_mode" => settings.game_mode = on,
+            "custom_window" => {
+                settings.custom_window = on;
+                // The native title bar comes back when this is turned off.
+                self.window.set_decorations(!on);
+            }
             "frame_rate" => {
                 // 0 follows the monitor; anything else is clamped to a sane range.
                 let rate = value.as_u64().or_else(|| value.as_str().and_then(|v| v.parse().ok())).unwrap_or(0);
@@ -1138,6 +1220,27 @@ impl Browser {
         self.run_ui("ui.closeFind()");
     }
 
+    /// Minimise, maximise or restore, and close, for the browser's own title bar buttons.
+    fn window_action(&mut self, action: &str) {
+        match action {
+            "minimise" => self.window.set_minimized(true),
+            "toggle_maximise" => {
+                let maximised = self.window.is_maximized();
+                self.window.set_maximized(!maximised);
+            }
+            // The same as the native close button.
+            "close" => self.quit = true,
+            _ => {}
+        }
+    }
+
+    /// Asks the engine to write its persistent state now. The write happens in the background.
+    fn flush_state(&mut self) {
+        self.servo.flush_persistent_state();
+        self.flush_due = false;
+        self.last_flush = Some(Instant::now());
+    }
+
     /// Runs a command from the toolbar's tools card. Rows that are not wired are never sent.
     fn tool(&mut self, name: &str) {
         match name {
@@ -1182,6 +1285,19 @@ impl Browser {
             shared.queue.borrow_mut().push_back((who, Event::Shot(result)));
             shared.window.request_redraw();
         });
+    }
+
+    /// Shows the browser's own page in place of a top-level page that could not be loaded. The
+    /// page is built here from the failure kind, never from the engine's error markup.
+    fn show_error(&mut self, who: u64, kind: NetworkFailureKind, url: &str) {
+        let Some(page) = error_page(kind, url) else { return };
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == who) else { return };
+        let Some(view) = &tab.view else { return };
+        view.load(page);
+        tab.url = url.to_owned();
+        tab.title = error_title(kind).to_owned();
+        tab.loading = false;
+        self.dirty = true;
     }
 
     /// Saves a finished screenshot as a PNG and puts it on the clipboard.
@@ -1504,6 +1620,7 @@ impl Browser {
         match event {
             Event::Command(command) => self.command(command),
             Event::Shot(result) => self.shot_done(result),
+            Event::LoadFailed(kind, url) => self.show_error(who, kind, &url),
             Event::PageCommand(text) => {
                 // The start page's Customise button. Any other page's message is ignored.
                 let from_start_page = who == self.active && self.tab_url(who).is_some_and(|u| self.is_home(&u));
@@ -1531,6 +1648,8 @@ impl Browser {
                     self.window.set_cursor_visible(cursor != Cursor::None);
                 }
             }
+            // The browser's own error page is a data URL. The tab keeps the address that failed.
+            Event::Url(url) if who != UI && url.scheme() == "data" => {}
             Event::Url(url) if who != UI => {
                 if url.scheme() == "file" {
                     self.shared.file_pages.borrow_mut().insert(who);
@@ -1562,6 +1681,9 @@ impl Browser {
                 }
             }
             Event::Load(status) if who != UI => {
+                if status == LoadStatus::Complete {
+                    self.flush_due = true;
+                }
                 if let Some(tab) = self.tab(who) {
                     tab.loading = status != LoadStatus::Complete;
                     if status == LoadStatus::Complete {
@@ -1938,7 +2060,11 @@ impl Browser {
                 self.quit = true;
                 return;
             }
-            WindowEvent::Resized(_) => return self.layout(),
+            WindowEvent::Resized(_) => {
+                // A snap or a double-click on the edge changes maximised state without a command.
+                self.dirty = true;
+                return self.layout();
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let scale = Scale::new(*scale_factor as f32);
                 self.ui.set_hidpi_scale_factor(scale);
@@ -2109,6 +2235,11 @@ impl Browser {
         }
         self.last_save = Instant::now();
         self.save();
+        // Engine data (cookies, logins, HSTS) is written at most every 30 seconds, and only when a
+        // page has finished loading since the last write.
+        if self.flush_due && self.last_flush.is_none_or(|at| at.elapsed() >= Duration::from_secs(30)) {
+            self.flush_state();
+        }
         // Only looked at while the browser is not in front, on this existing timer.
         let game = !self.focused && self.store.settings.game_mode && win::game_in_front();
         if game != self.game {
@@ -2248,7 +2379,8 @@ impl App {
         let attributes = Window::default_attributes()
             .with_title("Browser")
             .with_inner_size(winit::dpi::LogicalSize::new(1200.0, 800.0))
-            .with_min_inner_size(winit::dpi::LogicalSize::new(500.0, 300.0));
+            .with_min_inner_size(winit::dpi::LogicalSize::new(500.0, 300.0))
+            .with_decorations(!store.settings.custom_window);
         let window = Rc::new(event_loop.create_window(attributes).expect("window"));
         let hwnd = match window.window_handle().expect("window handle").as_raw() {
             RawWindowHandle::Win32(handle) => handle.hwnd.get(),
@@ -2397,6 +2529,8 @@ impl App {
             game: false,
             mini: false,
             normal_size: None,
+            flush_due: false,
+            last_flush: None,
             finding: false,
             status: None,
             note: None,
@@ -2444,6 +2578,7 @@ impl App {
             browser.downloads.shutdown();
             browser.store.save_downloads(&browser.downloads.records());
             browser.save();
+            browser.flush_state();
             // Dropping the browser shuts the engine down, which writes cookies to disk.
             browser.shared.queue.borrow_mut().clear();
             self.browser = None;

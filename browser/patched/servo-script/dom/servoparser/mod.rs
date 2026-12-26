@@ -35,6 +35,7 @@ use profile_traits::time::{
     ProfilerCategory, ProfilerChan, TimerMetadata, TimerMetadataFrameType, TimerMetadataReflowType,
 };
 use profile_traits::time_profile;
+use servo_constellation_traits::ScriptToConstellationMessage;
 use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 use script_bindings::script_runtime::temp_cx;
@@ -1568,6 +1569,24 @@ impl ParserContext {
         // navigationParams's navigable, navigationParams's id, navigationParams's navigation timing type,
         // and navigationParams's user involvement.
         if let Some(error) = error {
+            // Tell the embedder about a failed top-level load, so it can show its own error page.
+            // Subframes and cancelled or crashed loads are not reported.
+            if document.window().is_top_level() {
+                let failure_kind = match &error {
+                    NetworkError::SslValidation(..) => Some(net_traits::NetworkFailureKind::Certificate),
+                    NetworkError::TransportError(kind, _) => Some(*kind),
+                    NetworkError::LoadCancelled | NetworkError::Crash(_) => None,
+                    _ => Some(net_traits::NetworkFailureKind::Other),
+                };
+                if let Some(failure_kind) = failure_kind {
+                    document.window().send_to_constellation(
+                        ScriptToConstellationMessage::MainFrameLoadFailed(
+                            failure_kind,
+                            document.url().as_str().to_owned(),
+                        ),
+                    );
+                }
+            }
             let page = match error {
                 // No override button here. A page must never be able to accept a certificate,
                 // because a frame that reads anything from this page could then add an override.
@@ -1577,6 +1596,7 @@ impl ParserContext {
                 NetworkError::BlobURLStoreError(reason) |
                 NetworkError::WebsocketConnectionFailure(reason) |
                 NetworkError::HttpError(reason) |
+                NetworkError::TransportError(_, reason) |
                 NetworkError::ResourceLoadError(reason) |
                 NetworkError::MimeType(reason) => {
                     let resource_bytes = resources::read_bytes(Resource::NetErrorHTML);

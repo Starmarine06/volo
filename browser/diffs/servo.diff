@@ -14,10 +14,33 @@ diff -ruN --strip-trailing-cr upstream/servo-0.9.0/gstreamer_plugin_lists/common
  "gstlibav",
  ]
 \ No newline at end of file
+diff -ruN --strip-trailing-cr upstream/servo-0.9.0/lib.rs patched/servo/lib.rs
+--- upstream/servo-0.9.0/lib.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo/lib.rs	2026-12-26 23:15:41.977112800 +0530
+@@ -77,6 +77,7 @@
+ };
+ pub use net::image_cache::should_panic_hook_suppress_termination;
+ pub use net_traits::CookieSource;
++pub use net_traits::NetworkFailureKind;
+ // This API should probably not be exposed in this way. Instead there should be a fully
+ // fleshed out public domains API if we want to expose it.
+ pub use net_traits::pub_domains::is_reg_domain;
 diff -ruN --strip-trailing-cr upstream/servo-0.9.0/servo.rs patched/servo/servo.rs
 --- upstream/servo-0.9.0/servo.rs	2006-07-24 06:51:28.000000000 +0530
-+++ patched/servo/servo.rs	2026-12-26 22:25:05.997192500 +0530
-@@ -1173,6 +1173,13 @@
++++ patched/servo/servo.rs	2026-12-26 23:15:40.241756900 +0530
+@@ -890,6 +890,11 @@
+                     webview.request_create_new(response_sender);
+                 }
+             },
++            ConstellationToEmbedderMsg::LoadFailed(webview_id, kind, url) => {
++                if let Some(webview) = self.get_webview_handle(webview_id) {
++                    webview.delegate().notify_load_failed(webview, kind, url);
++                }
++            },
+             ConstellationToEmbedderMsg::WebViewClosed(webview_id) => {
+                 if let Some(webview) = self.get_webview_handle(webview_id) {
+                     webview.delegate().notify_closed(webview);
+@@ -1173,6 +1178,13 @@
      ///   - Performs updates in `Paint`, such as queued pinch zoom events
      ///   - Runs delegate methods on all `WebView`s and `Servo` itself
      ///   - Maybe update the rendered `Paint` output, but *without* swapping buffers.
@@ -31,3 +54,23 @@ diff -ruN --strip-trailing-cr upstream/servo-0.9.0/servo.rs patched/servo/servo.
      pub fn spin_event_loop(&self) {
          self.0.spin_event_loop();
      }
+diff -ruN --strip-trailing-cr upstream/servo-0.9.0/webview_delegate.rs patched/servo/webview_delegate.rs
+--- upstream/servo-0.9.0/webview_delegate.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo/webview_delegate.rs	2026-12-26 23:15:39.117737900 +0530
+@@ -983,6 +983,16 @@
+     }
+     /// A pipeline in the webview panicked. First string is the reason, second one is the backtrace.
+     fn notify_crashed(&self, _webview: WebView, _reason: String, _backtrace: Option<String>) {}
++    /// The top-level document of the [`WebView`] failed to load. `url` is the document URL and
++    /// `kind` is a coarse category of the failure. The page's own error markup is not trusted;
++    /// this callback is the reliable signal for an error page.
++    fn notify_load_failed(
++        &self,
++        _webview: WebView,
++        _kind: net_traits::NetworkFailureKind,
++        _url: String,
++    ) {
++    }
+     /// Notifies the embedder about media session events
+     /// (i.e. when there is metadata for the active media session, playback state changes...).
+     fn notify_media_session_event(&self, _webview: WebView, _event: MediaSessionEvent) {}

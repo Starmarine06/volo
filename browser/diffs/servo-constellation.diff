@@ -1,6 +1,6 @@
 diff -ruN --strip-trailing-cr upstream/servo-constellation-0.9.0/constellation.rs patched/servo-constellation/constellation.rs
 --- upstream/servo-constellation-0.9.0/constellation.rs	2006-07-24 06:51:28.000000000 +0530
-+++ patched/servo-constellation/constellation.rs	2026-12-26 22:25:05.946398000 +0530
++++ patched/servo-constellation/constellation.rs	2026-12-26 23:15:31.493090700 +0530
 @@ -1340,6 +1340,9 @@
      fn handle_request_from_embedder(&mut self, message: EmbedderToConstellationMessage) {
          trace_msg_from_embedder!(message, "{message:?}");
@@ -11,7 +11,18 @@ diff -ruN --strip-trailing-cr upstream/servo-constellation-0.9.0/constellation.r
              EmbedderToConstellationMessage::Exit => {
                  self.handle_exit();
              },
-@@ -2776,6 +2779,15 @@
+@@ -1660,6 +1663,10 @@
+         trace_script_msg!(content, "{source_pipeline_id}: {content:?}");
+ 
+         match content {
++            ScriptToConstellationMessage::MainFrameLoadFailed(kind, url) => {
++                self.constellation_to_embedder_proxy
++                    .send(ConstellationToEmbedderMsg::LoadFailed(webview_id, kind, url));
++            },
+             ScriptToConstellationMessage::CompleteMessagePortTransfer(router_id, ports) => {
+                 self.handle_complete_message_port_transfer(router_id, ports);
+             },
+@@ -2776,6 +2783,15 @@
          }
      }
  
@@ -27,9 +38,21 @@ diff -ruN --strip-trailing-cr upstream/servo-constellation-0.9.0/constellation.r
      #[servo_tracing::instrument(skip_all)]
      fn handle_exit(&mut self) {
          debug!("Handling exit.");
+diff -ruN --strip-trailing-cr upstream/servo-constellation-0.9.0/embedder.rs patched/servo-constellation/embedder.rs
+--- upstream/servo-constellation-0.9.0/embedder.rs	2006-07-24 06:51:28.000000000 +0530
++++ patched/servo-constellation/embedder.rs	2026-12-26 23:15:35.571673700 +0530
+@@ -28,6 +28,8 @@
+     InputEventsHandled(WebViewId, Vec<InputEventOutcome>),
+     /// A `WebView` was destroyed.
+     WebViewClosed(WebViewId),
++    /// The top-level document of a web view failed to load: the failure kind and the URL.
++    LoadFailed(WebViewId, net_traits::NetworkFailureKind, String),
+     /// Inform the embedding layer that a JavaScript evaluation has
+     /// finished with the given result.
+     FinishJavaScriptEvaluation(
 diff -ruN --strip-trailing-cr upstream/servo-constellation-0.9.0/tracing.rs patched/servo-constellation/tracing.rs
 --- upstream/servo-constellation-0.9.0/tracing.rs	2006-07-24 06:51:28.000000000 +0530
-+++ patched/servo-constellation/tracing.rs	2026-12-26 22:54:25.810961300 +0530
++++ patched/servo-constellation/tracing.rs	2026-12-26 23:15:30.342957600 +0530
 @@ -50,6 +50,7 @@
          fn log_target(&self) -> &'static str {
              match self {
@@ -38,3 +61,11 @@ diff -ruN --strip-trailing-cr upstream/servo-constellation-0.9.0/tracing.rs patc
                  Self::AllowNavigationResponse(..) => target!("AllowNavigationResponse"),
                  Self::LoadUrl(..) => target!("LoadUrl"),
                  Self::TraverseHistory(..) => target!("TraverseHistory"),
+@@ -124,6 +125,7 @@
+     impl LogTarget for servo_constellation_traits::ScriptToConstellationMessage {
+         fn log_target(&self) -> &'static str {
+             match self {
++                Self::MainFrameLoadFailed(..) => target!("MainFrameLoadFailed"),
+                 Self::ServiceWorkerStateUpdateDone(..) => target!("ServiceWorkerStateUpdateDone"),
+                 Self::ServiceWorkerAlgorithm(..) => target!("ServiceWorkerAlgorithm"),
+                 Self::CompleteMessagePortTransfer(..) => target!("CompleteMessagePortTransfer"),

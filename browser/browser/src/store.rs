@@ -36,6 +36,8 @@ pub struct Settings {
     pub sleep_exceptions: Vec<String>,
     /// Frames per second while the browser is in front. 0 follows the monitor's refresh rate.
     pub frame_rate: u32,
+    /// No native title bar: the browser draws its own minimise, maximise and close buttons and drag area.
+    pub custom_window: bool,
     /// Game mode: when a full-screen game is in front, lower the frame rate, sleep background tabs
     /// sooner and keep the downloads panel closed.
     pub game_mode: bool,
@@ -58,6 +60,7 @@ impl Default for Settings {
             flyout_on_download: true,
             sleep_exceptions: Vec::new(),
             frame_rate: 0,
+            custom_window: true,
             game_mode: true,
         }
     }

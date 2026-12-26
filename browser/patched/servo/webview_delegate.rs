@@ -983,6 +983,16 @@ pub trait WebViewDelegate {
     }
     /// A pipeline in the webview panicked. First string is the reason, second one is the backtrace.
     fn notify_crashed(&self, _webview: WebView, _reason: String, _backtrace: Option<String>) {}
+    /// The top-level document of the [`WebView`] failed to load. `url` is the document URL and
+    /// `kind` is a coarse category of the failure. The page's own error markup is not trusted;
+    /// this callback is the reliable signal for an error page.
+    fn notify_load_failed(
+        &self,
+        _webview: WebView,
+        _kind: net_traits::NetworkFailureKind,
+        _url: String,
+    ) {
+    }
     /// Notifies the embedder about media session events
     /// (i.e. when there is metadata for the active media session, playback state changes...).
     fn notify_media_session_event(&self, _webview: WebView, _event: MediaSessionEvent) {}

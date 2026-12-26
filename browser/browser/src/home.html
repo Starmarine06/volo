@@ -82,6 +82,11 @@
   .item .mark { width:26px; height:26px; border-radius:var(--r-s); font-size:12px; margin-right:12px; margin-bottom:0; }
   .tile .label { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:600; }
   .tile .host { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--dim); font-size:12px; margin-top:2px; }
+  /* Tiles and chips sit on the panel, not on a card of their own: same-colour cards inside a panel disappear. */
+  .panel .tile { background:transparent; box-shadow:none; }
+  .panel .tile:hover { background:var(--hover); }
+  .panel .chip { background:var(--raised); }
+  .panel .chip:hover { background:var(--press); }
   .empty { display:flex; align-items:center; gap:14px; padding:18px 20px; border-radius:var(--r-lg); border:1px dashed var(--line);
            background:var(--panel); color:var(--dim); }
   .empty b { color:var(--text); font-weight:600; display:block; margin-bottom:2px; }
