@@ -21,7 +21,13 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.mozilla.geckoview.ContentBlocking;
 import org.mozilla.geckoview.GeckoRuntime;
+import org.mozilla.geckoview.GeckoRuntimeSettings;
+import org.mozilla.geckoview.WebResponse;
+import android.app.DownloadManager;
+import android.os.Environment;
+import android.widget.Toast;
 import org.mozilla.geckoview.GeckoSession;
 import org.mozilla.geckoview.GeckoView;
 
@@ -54,6 +60,11 @@ public final class BrowserActivity extends Activity {
     private Tab current;
 
     private LinearLayout tabStrip;
+    private LinearLayout root;
+    private View toolbarBar;
+    private View stripBar;
+    private View contentArea;
+    private BrowseSettings browse;
     private EditText address;
     private Button backButton;
     private Button forwardButton;
@@ -71,8 +82,14 @@ public final class BrowserActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        browse = Settings.loadBrowse(this);
         if (runtime == null) {
-            runtime = GeckoRuntime.create(getApplicationContext());
+            GeckoRuntimeSettings engineSettings = new GeckoRuntimeSettings.Builder()
+                    .contentBlocking(new ContentBlocking.Settings.Builder()
+                            .antiTracking(browse.blockLevel.trackingMask)
+                            .build())
+                    .build();
+            runtime = GeckoRuntime.create(getApplicationContext(), engineSettings);
         }
         db = new BrowserDb(this);
         theme = Settings.loadTheme(this);
@@ -80,7 +97,7 @@ public final class BrowserActivity extends Activity {
         engine = Settings.loadSearchEngine(this);
         loadWallpaperImage();
 
-        LinearLayout root = new LinearLayout(this);
+        root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(COBALT);
 
@@ -120,10 +137,18 @@ public final class BrowserActivity extends Activity {
 
         starButton = toolbarButton("Save", v -> toggleBookmark());
         toolbar.addView(starButton);
-        toolbar.addView(toolbarButton("+", v -> {
-            openTab(null);
+        Button plus = toolbarButton("+", v -> {
+            openTab(null, false);
             address.requestFocus();
-        }));
+        });
+        // Long-press opens a secret tab: private engine session, nothing written to history or bookmarks.
+        plus.setOnLongClickListener(v -> {
+            openTab(null, true);
+            Toast.makeText(this, "Secret tab: not saved to history or bookmarks", Toast.LENGTH_SHORT).show();
+            address.requestFocus();
+            return true;
+        });
+        toolbar.addView(plus);
 
         // Tab strip: one chip per tab, scrolls sideways. Long-press a chip to put that tab to sleep.
         HorizontalScrollView stripScroll = new HorizontalScrollView(this);
@@ -153,7 +178,7 @@ public final class BrowserActivity extends Activity {
             @Override
             public void wake(String url) {
                 asleep.removeIf(item -> item.url.equals(url));
-                openTab(url);
+                openTab(url, false);
             }
 
             @Override
@@ -168,15 +193,36 @@ public final class BrowserActivity extends Activity {
         content.addView(home, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        root.addView(toolbar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(stripScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(content, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        toolbarBar = toolbar;
+        stripBar = stripScroll;
+        contentArea = content;
+        arrangeChrome();
         setContentView(root);
 
-        openTab(null);
+        openTab(null, false);
+    }
+
+    /** Puts the toolbar at the top or the bottom. Bottom is easier to reach one-handed. */
+    private void arrangeChrome() {
+        root.removeAllViews();
+        if (browse.barBottom) {
+            root.addView(stripBar, wrapParams());
+            root.addView(contentArea, fillParams());
+            root.addView(toolbarBar, wrapParams());
+        } else {
+            root.addView(toolbarBar, wrapParams());
+            root.addView(stripBar, wrapParams());
+            root.addView(contentArea, fillParams());
+        }
+    }
+
+    private static LinearLayout.LayoutParams wrapParams() {
+        return new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private static LinearLayout.LayoutParams fillParams() {
+        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
     }
 
     @Override
@@ -231,11 +277,58 @@ public final class BrowserActivity extends Activity {
 
     // ---- customise, engine and wallpaper ----------------------------------
 
+    /** Hands a file the page offered to Android's download manager, which shows progress in the notifications. */
+    private void startDownload(WebResponse response) {
+        String type = DownloadNames.header(response.headers, "content-type");
+        String name = DownloadNames.fileName(
+                response.uri, DownloadNames.header(response.headers, "content-disposition"), type);
+        try {
+            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(response.uri));
+            request.setTitle(name);
+            request.setDescription("Volo download");
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+            String mime = DownloadNames.mimeType(type);
+            if (!mime.isEmpty()) {
+                request.setMimeType(mime);
+            }
+            DownloadManager manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            manager.enqueue(request);
+            Toast.makeText(this, "Downloading " + name, Toast.LENGTH_SHORT).show();
+        } catch (IllegalArgumentException e) {
+            Toast.makeText(this, "This file cannot be downloaded", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Moves the toolbar and applies the tracking level live; the engine takes the new mask at once. */
+    private void setBarBottom(boolean bottom) {
+        browse = browse.withBarBottom(bottom);
+        Settings.saveBrowse(this, browse);
+        arrangeChrome();
+    }
+
+    private void setBlockLevel(BrowseSettings.BlockLevel level) {
+        browse = browse.withBlockLevel(level);
+        Settings.saveBrowse(this, browse);
+        runtime.getSettings().getContentBlocking().setAntiTracking(level.trackingMask);
+        Toast.makeText(this, "Ad and tracker blocking: " + level.label, Toast.LENGTH_SHORT).show();
+    }
+
     private void openCustomiseSheet() {
-        CustomiseDialog.show(this, theme, new CustomiseDialog.Host() {
+        CustomiseDialog.show(this, theme, browse, new CustomiseDialog.Host() {
             @Override
             public void themeChanged(Theme updated) {
                 applyTheme(updated);
+            }
+
+            @Override
+            public void barBottomChosen(boolean bottom) {
+                setBarBottom(bottom);
+            }
+
+            @Override
+            public void blockLevelChosen(BrowseSettings.BlockLevel level) {
+                setBlockLevel(level);
             }
 
             @Override
@@ -284,8 +377,8 @@ public final class BrowserActivity extends Activity {
 
     // ---- tabs -------------------------------------------------------------
 
-    private void openTab(String url) {
-        Tab tab = new Tab();
+    private void openTab(String url, boolean secret) {
+        Tab tab = new Tab(secret);
         Delegates delegates = new Delegates(tab);
         tab.session.setNavigationDelegate(delegates);
         tab.session.setProgressDelegate(delegates);
@@ -323,7 +416,7 @@ public final class BrowserActivity extends Activity {
         tabs.remove(tab);
         tab.session.close();
         if (tabs.isEmpty()) {
-            openTab(null);
+            openTab(null, false);
             return;
         }
         if (tab == current) {
@@ -335,7 +428,8 @@ public final class BrowserActivity extends Activity {
 
     /** Closes the tab's engine session but keeps its page on the home page under Asleep tabs. */
     private void sleepTab(Tab tab) {
-        if (tab.url.isEmpty()) {
+        // Secret tabs are closed, not kept: a page kept on the home page would outlive the private session.
+        if (tab.url.isEmpty() || tab.secret) {
             closeTab(tab);
             return;
         }
@@ -355,6 +449,10 @@ public final class BrowserActivity extends Activity {
     }
 
     private void toggleBookmark() {
+        if (current.secret) {
+            Toast.makeText(this, "Secret tabs do not save bookmarks", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (current.url.isEmpty()) {
             return;
         }
@@ -367,7 +465,7 @@ public final class BrowserActivity extends Activity {
         forwardButton.setEnabled(current.canGoForward);
         boolean starred = db.isBookmarked(current.url);
         starButton.setText(starred ? "Saved" : "Save");
-        starButton.setEnabled(!current.url.isEmpty());
+        starButton.setEnabled(!current.url.isEmpty() && !current.secret);
     }
 
     private void refreshTabStrip() {
@@ -381,7 +479,7 @@ public final class BrowserActivity extends Activity {
             chip.setPadding(dp(12), 0, dp(4), 0);
 
             TextView label = new TextView(this);
-            label.setText(tab.title);
+            label.setText((tab.secret ? "Secret: " : "") + tab.title);
             label.setSingleLine(true);
             label.setEllipsize(TextUtils.TruncateAt.END);
             label.setMaxWidth(dp(160));
@@ -447,7 +545,7 @@ public final class BrowserActivity extends Activity {
                 List<GeckoSession.PermissionDelegate.ContentPermission> permissions,
                 Boolean hasUserGesture) {
             tab.url = (url == null || "about:blank".equals(url)) ? "" : url;
-            if (!tab.url.isEmpty()) {
+            if (!tab.url.isEmpty() && !tab.secret) {
                 db.recordVisit(tab.url, tab.title);
             }
             if (tab == current && !address.hasFocus()) {
@@ -486,8 +584,18 @@ public final class BrowserActivity extends Activity {
         @Override
         public void onTitleChange(GeckoSession session, String title) {
             tab.title = (title == null || title.isEmpty()) ? tab.url : title;
-            db.updateTitle(tab.url, title);
+            if (!tab.secret) {
+                db.updateTitle(tab.url, title);
+            }
             refreshTabStrip();
+        }
+
+        @Override
+        public void onExternalResponse(GeckoSession session, WebResponse response) {
+            // Responses meant for another app (such as a mail link) are not downloads.
+            if (!response.requestExternalApp) {
+                startDownload(response);
+            }
         }
     }
 }

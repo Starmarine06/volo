@@ -24,6 +24,8 @@ final class CustomiseDialog {
     interface Host {
         void themeChanged(Theme theme);
         void engineChosen(SearchEngines.Engine engine);
+        void barBottomChosen(boolean bottom);
+        void blockLevelChosen(BrowseSettings.BlockLevel level);
         /** Opens the system image picker. The callback gets the chosen content URI. */
         void pickWallpaperImage(ImagePicked callback);
     }
@@ -37,7 +39,7 @@ final class CustomiseDialog {
 
     private CustomiseDialog() {}
 
-    static void show(Context context, Theme start, Host host) {
+    static void show(Context context, Theme start, BrowseSettings browse, Host host) {
         final Theme[] current = {start};
         final float density = context.getResources().getDisplayMetrics().density;
 
@@ -94,6 +96,19 @@ final class CustomiseDialog {
                 v -> set(host, current, current[0].withPanelAlpha(v))));
         box.addView(slider(context, density, "Corner radius", 0, 16, current[0].radius,
                 v -> set(host, current, current[0].withRadius(v))));
+
+        // Browsing: toolbar position (one-handed use) and tracking protection
+        box.addView(heading(context, density, "Toolbar position: " + (browse.barBottom ? "Bottom" : "Top")));
+        LinearLayout bars = row(context);
+        bars.addView(choice(context, density, "Top", () -> host.barBottomChosen(false)));
+        bars.addView(choice(context, density, "Bottom (one-handed)", () -> host.barBottomChosen(true)));
+        box.addView(scrollRow(context, bars));
+        box.addView(heading(context, density, "Ad and tracker blocking: " + browse.blockLevel.label));
+        LinearLayout blocks = row(context);
+        for (BrowseSettings.BlockLevel level : BrowseSettings.BlockLevel.values()) {
+            blocks.addView(choice(context, density, level.label, () -> host.blockLevelChosen(level)));
+        }
+        box.addView(scrollRow(context, blocks));
 
         // Search engine
         box.addView(heading(context, density, "Search engine"));

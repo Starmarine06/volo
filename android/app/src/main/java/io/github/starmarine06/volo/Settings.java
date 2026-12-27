@@ -22,6 +22,18 @@ final class Settings {
         return Layout.decode(readAll(context));
     }
 
+    static BrowseSettings loadBrowse(Context context) {
+        return BrowseSettings.decode(readAll(context));
+    }
+
+    static void saveBrowse(Context context, BrowseSettings browse) {
+        SharedPreferences.Editor editor = prefs(context).edit();
+        for (Map.Entry<String, String> e : browse.encode().entrySet()) {
+            editor.putString(e.getKey(), e.getValue());
+        }
+        editor.apply();
+    }
+
     static SearchEngines.Engine loadSearchEngine(Context context) {
         return SearchEngines.byId(prefs(context).getString(ENGINE_KEY, null));
     }
