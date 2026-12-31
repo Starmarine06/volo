@@ -26,7 +26,7 @@ jobs:
           targets: aarch64-apple-ios-sim,aarch64-apple-ios
       - name: Core
         run: |
-          cargo test --manifest-path core/Cargo.toml --locked
+          cargo test --manifest-path core/Cargo.toml --locked -- --skip omnibox::tests::addresses # that one is about Windows paths
           cargo build --release --locked --manifest-path core/Cargo.toml --target aarch64-apple-ios-sim
           cargo build --release --locked --manifest-path core/Cargo.toml --target aarch64-apple-ios
       - name: Project
