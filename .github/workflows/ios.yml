@@ -64,6 +64,7 @@ jobs:
           shot 5-private 20 "new-private"
           shot 6-small 30 "go?q=wikipedia.org compact/on done"
           shot 7-restored 20 "compact/off done"
+          shot 8-pdf 25 "go?q=https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
