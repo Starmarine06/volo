@@ -8,6 +8,11 @@ final class Tab {
     var url = "", title = "", state = "", shot = "", icon = ""
     var watching: [NSKeyValueObservation] = []
     var lastScroll: CGFloat = 0
+    var reader: WKWebView? // our PDF reader, shown over the page while it is a document
+    var readerPage: URL?
+    var document: URL? // the PDF the reader shows
+    var documentAddress: String?
+    var isPDF = false
 
     init(id: Int, secret: Bool) {
         self.id = id
@@ -26,22 +31,25 @@ private let trackers = [
 ]
 
 final class Browser: UIViewController {
-    private var tabs: [Tab] = []
-    private var current: Tab!
-    private var nextId = 1
-    private var panelOpen = false
-    private var barSmall = false
-    private var compact = false
-    private var barChanged = Date.distantPast
-    private var barReady = false
+    var tabs: [Tab] = []
+    var current: Tab!
+    var nextId = 1
+    var panelOpen = false
+    var barSmall = false
+    var compact = false
+    var barChanged = Date.distantPast
+    var barReady = false
 
     private let holder = UIView() // the page, or the tab screen and settings
-    private var holderBottom: NSLayoutConstraint!
-    private var bar: WKWebView!
-    private var panel: WKWebView!
-    private var splash: UIView?
-    private var privateStore: WKWebsiteDataStore?
-    private var rules: WKContentRuleList?
+    var holderBottom: NSLayoutConstraint!
+    var bar: WKWebView!
+    var panel: WKWebView!
+    var splash: UIView?
+    var privateStore: WKWebsiteDataStore?
+    var rules: WKContentRuleList?
+    var downloads: [ObjectIdentifier: (Purpose, URL?)] = [:]
+    var pickingExtension = false
+    let addButton = UIButton(type: .system) // shown on an add-on's page
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -70,14 +78,20 @@ final class Browser: UIViewController {
         showSplash()
         load(Core.call("bar"), in: bar)
         compileRules()
+        if #available(iOS 18.4, *) {
+            Extensions.shared.screen = self
+            Extensions.shared.loadSaved()
+            offerStoreButton()
+        }
         restoreTabs()
+        dropUnusedFiles()
         runDemo()
     }
 
     // MARK: - Web views
 
     /// The bar and the panels: our own pages, the only ones allowed to give the app commands.
-    private func ownPage() -> WKWebView {
+    func ownPage() -> WKWebView {
         let web = WKWebView(frame: .zero)
         web.navigationDelegate = self
         web.isOpaque = false
@@ -87,7 +101,7 @@ final class Browser: UIViewController {
         return web
     }
 
-    private func load(_ address: String, in web: WKWebView) {
+    func load(_ address: String, in web: WKWebView) {
         guard let url = URL(string: address) else { return }
         if url.isFileURL {
             web.loadFileURL(url, allowingReadAccessTo: Core.folder)
@@ -96,7 +110,7 @@ final class Browser: UIViewController {
         }
     }
 
-    private func configuration(secret: Bool) -> WKWebViewConfiguration {
+    func configuration(secret: Bool) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         if secret {
             // One store for all private tabs, thrown away with the last of them.
@@ -105,6 +119,7 @@ final class Browser: UIViewController {
             configuration.websiteDataStore = store
         }
         configuration.allowsInlineMediaPlayback = true
+        if #available(iOS 18.4, *) { configuration.webExtensionController = Extensions.shared.controller }
         let scripts = configuration.userContentController
         if let file = Bundle.main.url(forResource: "zap", withExtension: "js"),
            let source = try? String(contentsOf: file, encoding: .utf8) {
@@ -116,12 +131,13 @@ final class Browser: UIViewController {
         return configuration
     }
 
-    private func attach(_ web: WKWebView, to tab: Tab) {
+    func attach(_ web: WKWebView, to tab: Tab) {
         tab.web = web
         web.navigationDelegate = self
         web.uiDelegate = self
         web.scrollView.delegate = self
         web.allowsBackForwardNavigationGestures = true
+        web.isFindInteractionEnabled = true
         tab.watching = [
             web.observe(\.url) { [weak self, weak tab] web, _ in
                 guard let self, let tab else { return }
@@ -138,34 +154,47 @@ final class Browser: UIViewController {
         ]
     }
 
-    private func moved(_ tab: Tab, to url: String) {
+    func moved(_ tab: Tab, to url: String) {
         if url != tab.url && url != "about:blank" {
             tab.shot = ""
             if URL(string: url)?.host != URL(string: tab.url)?.host { tab.icon = "" }
         }
         tab.url = url
-        if !tab.secret { _ = Core.call("visited", url) }
+        if let shown = tab.documentAddress, shown.components(separatedBy: "#")[0] != url.components(separatedBy: "#")[0] {
+            tab.isPDF = false
+            dropReader(tab)
+        }
+        if #available(iOS 18.4, *) {
+            let instead = Core.call("storeRedirect", url)
+            if !instead.isEmpty, let web = tab.web {
+                web.evaluateJavaScript("location.replace('\\(instead)')")
+            }
+        }
+        if tab === current { showStoreButton() }
+        if !tab.secret && url.hasPrefix("http") { _ = Core.call("visited", url) }
         if tab === current { showState() }
         save()
     }
 
     // MARK: - Tabs
 
-    private func newTab(secret: Bool = false) -> Tab {
+    func newTab(secret: Bool = false) -> Tab {
         let tab = Tab(id: nextId, secret: secret)
         nextId += 1
         tabs.append(tab)
         return tab
     }
 
-    private func firstPage(_ tab: Tab) -> String { Core.call(tab.secret ? "private" : "start") }
+    func firstPage(_ tab: Tab) -> String { Core.call(tab.secret ? "private" : "start") }
 
-    private func wake(_ tab: Tab) -> WKWebView {
+    func wake(_ tab: Tab) -> WKWebView {
         if let web = tab.web { return web }
         let web = WKWebView(frame: .zero, configuration: configuration(secret: tab.secret))
         let url = tab.url, state = tab.state
         attach(web, to: tab)
-        if url.hasPrefix("http"), let data = Data(base64Encoded: state) {
+        if url.hasPrefix("file:") && url.lowercased().hasSuffix(".pdf") {
+            load(url, in: web)
+        } else if url.hasPrefix("http"), let data = Data(base64Encoded: state) {
             web.interactionState = data // brings the back history with it
         } else if url.hasPrefix("http") {
             load(url, in: web)
@@ -175,12 +204,12 @@ final class Browser: UIViewController {
         return web
     }
 
-    private func restoreTabs() {
+    func restoreTabs() {
         let saved = (try? JSONSerialization.jsonObject(with: Data(Core.call("savedTabs").utf8))) as? [[String: Any]] ?? []
         var active: Tab?
         for one in saved {
             let tab = newTab()
-            tab.url = one["url"] as? String ?? ""
+            tab.url = Files.rebase(one["url"] as? String ?? "")
             tab.title = one["title"] as? String ?? ""
             tab.state = one["state"] as? String ?? ""
             tab.shot = one["shot"] as? String ?? ""
@@ -190,7 +219,7 @@ final class Browser: UIViewController {
         show(active ?? tabs.last ?? newTab())
     }
 
-    private func save() {
+    func save() {
         guard current != nil else { return }
         let list: [[String: Any]] = tabs.filter { !$0.secret }.map { tab in
             if let data = tab.web?.interactionState as? Data { tab.state = data.base64EncodedString() }
@@ -200,27 +229,30 @@ final class Browser: UIViewController {
         _ = Core.call("saveTabs", Core.json(list))
     }
 
-    private func put(_ web: WKWebView) {
+    func put(_ web: UIView) {
         holder.subviews.forEach { $0.removeFromSuperview() }
         web.frame = holder.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         holder.addSubview(web)
     }
 
-    private func show(_ tab: Tab) {
+    func show(_ tab: Tab) {
         current = tab
         panelOpen = false
-        put(wake(tab))
+        let web = wake(tab)
+        put(tab.reader ?? web)
+        showStoreButton()
         showBar(true)
         setBarSmall(compact)
         showState()
         save()
     }
 
-    private func close(_ tab: Tab) {
+    func close(_ tab: Tab) {
         tab.watching = []
         tab.web?.configuration.userContentController.removeAllScriptMessageHandlers()
         tab.web?.removeFromSuperview()
+        dropReader(tab)
         tabs.removeAll { $0 === tab }
         if !tabs.contains(where: { $0.secret }) { privateStore = nil }
         if current === tab { current = tabs.last ?? newTab() }
@@ -229,8 +261,8 @@ final class Browser: UIViewController {
     }
 
     /// Takes a picture of the page for its tab card, then carries on.
-    private func leavePage(_ then: @escaping () -> Void) {
-        guard !panelOpen, let tab = current, !tab.secret, let web = tab.web, web.window != nil else {
+    func leavePage(_ then: @escaping () -> Void) {
+        guard !panelOpen, let tab = current, !tab.secret, let web = tab.reader ?? tab.web, web.window != nil else {
             then()
             return
         }
@@ -246,16 +278,17 @@ final class Browser: UIViewController {
 
     // MARK: - Panels
 
-    private func showPanel(_ address: String, bar visible: Bool) {
+    func showPanel(_ address: String, bar visible: Bool) {
         panelOpen = true
         put(panel)
+        showStoreButton()
         showBar(visible)
         if visible { setBarSmall(compact) }
         load(address, in: panel)
         showState()
     }
 
-    private func showTabs() {
+    func showTabs() {
         let cards: [[String: Any]] = tabs.map { tab in
             // Nothing about a private tab is written into the page.
             ["id": tab.id, "active": tab === current, "secret": tab.secret,
@@ -266,18 +299,23 @@ final class Browser: UIViewController {
         showPanel(Core.call("tabs", Core.json(cards)), bar: false)
     }
 
-    private func showSettings() {
-        showPanel(Core.call("settings", "[]", current.url), bar: true)
+    func showSettings() {
+        var extensions = "[]", flags: [String] = []
+        if #available(iOS 18.4, *) {
+            extensions = Core.json(Extensions.shared.list)
+            flags.append("ext")
+        }
+        showPanel(Core.call("settings", extensions, current.url) + "#" + flags.joined(separator: ","), bar: true)
     }
 
     // MARK: - The bar
 
-    private func showBar(_ visible: Bool) {
+    func showBar(_ visible: Bool) {
         bar.isHidden = !visible
         holderBottom.constant = visible ? -(barSmall ? stripHeight : barHeight) : 0
     }
 
-    private func setBarSmall(_ small: Bool) {
+    func setBarSmall(_ small: Bool) {
         if small == barSmall { return }
         barSmall = small
         barChanged = Date()
@@ -289,7 +327,7 @@ final class Browser: UIViewController {
         showState()
     }
 
-    private func showState() {
+    func showState() {
         guard barReady, let tab = current else { return }
         var state = Core.call("barState", Core.json([
             "url": tab.url, "back": panelOpen || tab.web?.canGoBack == true,
@@ -298,13 +336,14 @@ final class Browser: UIViewController {
         ] as [String: Any]))
         if tab.secret { state += "&private=1" }
         if barSmall { state += "&small=1" }
+        state += "&native=1" // the system draws its own search box
         // The core percent-encodes everything, so the state is safe inside the quotes.
         bar.evaluateJavaScript("location.replace('#\(state)')")
     }
 
     // MARK: - Commands
 
-    private func handle(_ address: String) {
+    func handle(_ address: String) {
         let action = Core.call("command", address)
         let parts = action.split(separator: " ", maxSplits: 1).map(String.init)
         let value = parts.count > 1 ? parts[1] : ""
@@ -312,7 +351,7 @@ final class Browser: UIViewController {
         switch parts.first ?? "" {
         case "back":
             if panelOpen { show(current) } else { current.web?.goBack() }
-        case "reload": show(current); current.web?.reload()
+        case "reload": dropReader(current); show(current); current.web?.reload()
         case "stop": current.web?.stopLoading()
         case "expand": setBarSmall(false)
         case "home": show(current); load(firstPage(current), in: wake(current))
@@ -322,6 +361,24 @@ final class Browser: UIViewController {
         case "new": leavePage { self.show(self.newTab()) }
         case "new-private": show(newTab(secret: true))
         case "done": show(current)
+        case "find-open":
+            show(current)
+            if let reader = current.reader { // the reader has its own search
+                reader.evaluateJavaScript("location.hash = 'find'")
+            } else {
+                current.web?.findInteraction?.presentFindNavigator(showingReplace: false)
+            }
+        case "share", "save":
+            show(current)
+            if let file = current.document { share(file) } else if let url = URL(string: current.url) { share(url) }
+        case "print": printDocument()
+        case "open-file": show(current); pickFile([.pdf], forExtension: false)
+        case "ext-file": show(current); pickFile([.zip, .data], forExtension: true)
+        case "ext-remove":
+            if #available(iOS 18.4, *) { Extensions.shared.remove(value); showSettings() }
+        case "get-extensions":
+            show(newTab())
+            load("https://addons.mozilla.org/android/", in: wake(current))
         case "select": if let chosen { show(chosen) }
         case "close": if let chosen { close(chosen); showTabs() }
         case "compact": compact = value == "on"; showSettings()
@@ -351,9 +408,37 @@ final class Browser: UIViewController {
         }
     }
 
+    // MARK: - The add-on button
+
+    @available(iOS 18.4, *)
+    func offerStoreButton() {
+        var style = UIButton.Configuration.filled()
+        style.title = "Add to Volo"
+        style.cornerStyle = .capsule
+        style.baseBackgroundColor = UIColor(red: 0.88, green: 0.33, blue: 0.23, alpha: 1)
+        addButton.configuration = style
+        addButton.isHidden = true
+        addButton.translatesAutoresizingMaskIntoConstraints = false
+        addButton.addAction(UIAction { [weak self] _ in
+            if let self { self.addFromStore(self.current.url) }
+        }, for: .touchUpInside)
+        view.insertSubview(addButton, belowSubview: bar)
+        NSLayoutConstraint.activate([
+            addButton.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
+            addButton.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -12),
+        ])
+    }
+
+    func showStoreButton() {
+        guard #available(iOS 18.4, *), current != nil else { return }
+        addButton.isHidden = panelOpen || Self.addonName(current.url) == nil
+        view.bringSubviewToFront(addButton)
+        view.bringSubviewToFront(bar)
+    }
+
     // MARK: - Blocking, splash, demo
 
-    private func compileRules() {
+    func compileRules() {
         let list = trackers.map { domain -> [String: Any] in
             let host = domain.replacingOccurrences(of: ".", with: "\\.")
             return ["trigger": ["url-filter": "^https?://([^/]+\\.)?\(host)[/:]", "load-type": ["third-party"]],
@@ -372,7 +457,7 @@ final class Browser: UIViewController {
         }
     }
 
-    private func showSplash() {
+    func showSplash() {
         let cover = UIView(frame: view.bounds)
         cover.backgroundColor = UIColor(named: "Paper")
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -386,14 +471,18 @@ final class Browser: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.hideSplash() }
     }
 
-    private func hideSplash() {
+    func hideSplash() {
         splash?.removeFromSuperview()
         splash = nil
     }
 
     /// Debug builds only: lets CI walk through the screens, since it has no finger.
-    private func runDemo() {
+    func runDemo() {
         #if DEBUG
+        if #available(iOS 18.4, *), let path = ProcessInfo.processInfo.environment["VOLO_EXT"],
+           let copy = try? Extensions.unpack(URL(fileURLWithPath: path)) {
+            addExtension(copy) // no one to answer the question
+        }
         let steps = ProcessInfo.processInfo.environment["VOLO_OPEN"]?.split(separator: " ") ?? []
         for (number, step) in steps.enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6 * Double(number + 1)) { [weak self] in
@@ -411,7 +500,7 @@ extension Browser: WKNavigationDelegate {
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.cancel) }
         let scheme = url.scheme?.lowercased() ?? ""
-        if web === bar || web === panel {
+        if web === bar || web === panel || tabs.contains(where: { $0.reader === web }) {
             if url.isFileURL { return decisionHandler(.allow) }
             decisionHandler(.cancel)
             handle(url.absoluteString)
@@ -425,6 +514,23 @@ extension Browser: WKNavigationDelegate {
         }
     }
 
+    func webView(_ web: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard let tab = tabs.first(where: { $0.web === web }) else { return decisionHandler(.allow) }
+        let http = response.response as? HTTPURLResponse
+        let attachment = http?.value(forHTTPHeaderField: "Content-Disposition")?
+            .lowercased().hasPrefix("attachment") == true
+        if attachment || !response.canShowMIMEType { return decisionHandler(.download) }
+        if response.isForMainFrame {
+            tab.isPDF = response.response.mimeType == "application/pdf"
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ web: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        if let tab = tabs.first(where: { $0.web === web }) { take(download, for: .save(tab)) }
+    }
+
     func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) {
         if web === current?.web { setBarSmall(compact) }
     }
@@ -433,9 +539,12 @@ extension Browser: WKNavigationDelegate {
         if web === bar {
             barReady = true
             showState()
-        } else if web === current?.web {
-            hideSplash()
-            save()
+        } else {
+            if let tab = tabs.first(where: { $0.web === web }), tab.isPDF { readDocument(tab) }
+            if web === current?.web {
+                hideSplash()
+                save()
+            }
         }
     }
 
@@ -474,7 +583,7 @@ extension Browser: WKUIDelegate {
         }
     }
 
-    private func ask(_ message: String, _ web: WKWebView, _ fill: (UIAlertController) -> Void, otherwise: () -> Void) {
+    func ask(_ message: String, _ web: WKWebView, _ fill: (UIAlertController) -> Void, otherwise: () -> Void) {
         guard presentedViewController == nil else { return otherwise() }
         let alert = UIAlertController(title: web.url?.host, message: message, preferredStyle: .alert)
         fill(alert)
@@ -508,7 +617,7 @@ extension Browser: WKUIDelegate {
 
 extension Browser: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scroll: UIScrollView) {
-        guard !panelOpen, scroll === current?.web?.scrollView, scroll.isDragging || scroll.isDecelerating else { return }
+        guard !panelOpen, scroll === (current?.reader ?? current?.web)?.scrollView, scroll.isDragging || scroll.isDecelerating else { return }
         let y = scroll.contentOffset.y + scroll.adjustedContentInset.top
         let moved = y - current.lastScroll
         if y > 0 && abs(moved) < 24 { return } // wait for a real movement
@@ -540,7 +649,7 @@ extension Browser: WKScriptMessageHandlerWithReply {
         reply(nil, nil)
     }
 
-    private func fetchIcon(_ address: String, for tab: Tab) {
+    func fetchIcon(_ address: String, for tab: Tab) {
         guard let url = URL(string: address), url.scheme == "https" else { return }
         URLSession(configuration: .ephemeral).dataTask(with: url) { [weak self] data, response, _ in
             guard let data, data.count <= 60000, let type = response?.mimeType, type.hasPrefix("image/") else { return }

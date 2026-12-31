@@ -50,6 +50,11 @@ jobs:
           xcrun simctl boot "$udid" && xcrun simctl bootstatus "$udid" -b
           xcrun simctl install "$udid" ios/build/Build/Products/Debug-iphonesimulator/Volo.app
           mkdir shots
+          # A one-rule extension that paints a banner, to prove extensions run.
+          mkdir ext && cd ext
+          echo '{"manifest_version":3,"name":"Banner test","version":"1.0","description":"test","content_scripts":[{"matches":["<all_urls>"],"js":["c.js"]}]}' > manifest.json
+          echo "const d=document.createElement('div');d.textContent='EXTENSION WORKS';d.style='position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#0a0;color:#fff;font:bold 28px sans-serif;text-align:center;padding:16px';document.documentElement.append(d)" > c.js
+          zip -q ../banner.zip manifest.json c.js && cd ..
           shot() { # name, seconds to wait, commands
             xcrun simctl terminate "$udid" io.github.starmarine06.volo || true
             SIMCTL_CHILD_VOLO_OPEN="$3" xcrun simctl launch "$udid" io.github.starmarine06.volo
@@ -64,7 +69,16 @@ jobs:
           shot 5-private 20 "new-private"
           shot 6-small 30 "go?q=wikipedia.org compact/on done"
           shot 7-restored 20 "compact/off done"
-          shot 8-pdf 25 "go?q=https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"
+          shot 8-pdf 30 "go?q=https://arxiv.org/pdf/1706.03762"
+          shot 9-pdf-find 45 "go?q=https://arxiv.org/pdf/1706.03762 find-open"
+          shot 10-pdf-tabs 40 "go?q=https://arxiv.org/pdf/1706.03762 tabs"
+          # Restored from the last run, the same PDF comes back in the reader.
+          shot 11-pdf-restored 25 "done"
+          export SIMCTL_CHILD_VOLO_EXT="$PWD/banner.zip"
+          shot 12-extension 30 "go?q=example.com"
+          unset SIMCTL_CHILD_VOLO_EXT
+          shot 13-extension-kept 30 "go?q=example.org"
+          shot 14-extension-listed 30 "go?q=example.org settings"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -19,6 +19,7 @@ h2 { font-size:13px; letter-spacing:.1em; text-transform:uppercase; color:var(--
 <a class="done" href="https://volo.invalid/done">Done</a>
 <script>
 const DATA = /*DATA*/null;
+const has = flag => location.hash.slice(1).split(",").includes(flag); // set by the app
 function row(list, label, command, mark) {
   const item = document.createElement(command ? "a" : "p");
   if (command) item.href = "https://volo.invalid/" + command;
@@ -33,10 +34,6 @@ if (DATA.web) {
   row("page", "Put back everything removed on this site", "restore");
   row("page", "Find in page", "find-open");
   row("page", "Share", "share");
-  if (location.hash === "#pdf") {
-    row("page", "Go to page…", "goto");
-    row("page", "Save a copy", "save");
-  }
 } else {
   row("page", "Open a website to remove parts of it");
 }
@@ -46,7 +43,8 @@ row("view", "Keep it small until tapped", "compact/" + (DATA.compact ? "off" : "
 if (!DATA.ios) row("privacy", "Hide site lookups from your provider", "hide/" + (DATA.hide ? "off" : "on"), DATA.hide ? "On" : "Off");
 row("privacy", "Block trackers", "blocking/" + (DATA.blocking ? "off" : "on"), DATA.blocking ? "On" : "Off");
 row("privacy", "Clear history", "clear-history");
-if (DATA.ios) for (const id of ["extensions"]) { const list = document.getElementById(id); list.previousElementSibling.hidden = list.hidden = true; }
+if (DATA.ios && !has("ext")) for (const id of ["extensions"]) { const list = document.getElementById(id); list.previousElementSibling.hidden = list.hidden = true; }
 for (const ext of DATA.extensions) row("extensions", ext.name, "ext-remove/" + encodeURIComponent(ext.id), "Remove");
+if (DATA.ios) row("extensions", "Add from a file", "ext-file");
 row("extensions", "Get extensions", "get-extensions");
 </script></body></html>

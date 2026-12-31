@@ -20,6 +20,13 @@ fn dispatch(name: &str, dir: &Path, a: &str, b: &str) -> String {
             let tabs = s["tabs"].as_u64().unwrap_or(1).max(1) as u32;
             crate::bar_state(&text("url"), flag("back"), flag("loading"), tabs, &text("title"), &text("icon"))
         }
+        "reader" => {
+            let about: serde_json::Value = serde_json::from_str(a).unwrap_or_default();
+            let text = |key: &str| about[key].as_str().unwrap_or("");
+            let tab = about["tab"].as_u64().unwrap_or(0) as u32;
+            let private = about["private"].as_bool().unwrap_or(false);
+            crate::write_reader(dir, tab, Path::new(text("path")), text("name"), private).unwrap_or_default()
+        }
         "blocking" => crate::settings(dir).1.to_string(),
         "compact" => crate::keeps_bar_small(dir).to_string(),
         "visited" => {

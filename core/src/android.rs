@@ -122,3 +122,12 @@ pub extern "system" fn Java_io_github_starmarine06_volo_MainActivity_keepsBarSma
     let dir = PathBuf::from(text(&mut env, &dir));
     crate::keeps_bar_small(&dir).into()
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_starmarine06_volo_MainActivity_readerPage(mut env: JNIEnv, _: JClass, dir: JString, tab: jint, path: JString, name: JString, private: jboolean) -> jstring {
+    let dir = PathBuf::from(text(&mut env, &dir));
+    let path = PathBuf::from(text(&mut env, &path));
+    let name = text(&mut env, &name);
+    let url = crate::write_reader(&dir, tab as u32, &path, &name, private != 0).unwrap_or_default();
+    reply(&mut env, &url)
+}

@@ -61,8 +61,7 @@ body.finding #finder { display:flex; flex:1; min-width:0; align-items:center; ga
 const $ = id => document.getElementById(id);
 // The core sees these addresses, acts, and cancels the load. ".invalid" can never be a real site.
 const send = command => { location.href = "https://volo.invalid/" + command; };
-let url = "", title = "", pdf = false, ownFind = false;
-const plus = '<path d="M12 5v14M5 12h14"/>', glass = '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>';
+let url = "", title = "";
 const short = u => u.replace(/^https?:\/\/(www\.|m\.)?/, "").split("/")[0];
 function show() {
   const state = new URLSearchParams(location.hash.slice(1));
@@ -80,11 +79,6 @@ function show() {
   $("letter").hidden = !!icon || !url;
   $("letter").textContent = (url.startsWith("file:") ? title : short(url))[0]?.toUpperCase() || "";
   $("count").textContent = state.get("tabs") || "1";
-  // On a PDF the new-tab button becomes search; new tabs stay one tap away on the tab screen.
-  pdf = state.get("pdf") === "1";
-  ownFind = state.get("native") === "1"; // the system draws its own search box
-  $("new").firstElementChild.innerHTML = pdf ? glass : plus;
-  $("new").setAttribute("aria-label", pdf ? "Find in document" : "New tab");
   const finding = state.get("find") === "1";
   document.body.classList.toggle("finding", finding);
   if (!finding) $("f").value = "";
@@ -103,12 +97,7 @@ $("form").addEventListener("submit", event => {
   send("go?q=" + encodeURIComponent(typed));
 });
 $("back").addEventListener("click", () => send("back"));
-$("new").addEventListener("click", () => {
-  if (!pdf) return send("new");
-  // Focusing from inside the tap is what brings the keyboard up.
-  if (!ownFind) { document.body.classList.add("finding"); $("f").focus(); }
-  send("find-open");
-});
+$("new").addEventListener("click", () => send("new"));
 let typing;
 const search = () => send("find?q=" + encodeURIComponent($("f").value));
 $("f").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(search, 250); });

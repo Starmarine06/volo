@@ -5,6 +5,9 @@
 #[path = "../../browser/browser/src/omnibox.rs"]
 mod omnibox;
 
+mod reader;
+pub use reader::write_reader;
+
 use std::path::Path;
 
 use serde_json::json;
@@ -155,9 +158,6 @@ pub fn write_private(dir: &Path) -> std::io::Result<String> {
 /// same name, anything else in the store its front page. None for every other address.
 pub fn store_redirect(address: &str) -> Option<String> {
     // Firefox add-ons cannot be installed on iOS, so there is nowhere better to send anyone.
-    if IOS {
-        return None;
-    }
     let url = Url::parse(address).ok()?;
     let mut parts: Vec<&str> = url.path_segments()?.filter(|p| !p.is_empty()).collect();
     let store_root = match url.host_str()? {
@@ -281,7 +281,18 @@ pub fn command(dir: &Path, address: &str) -> String {
     let (name, value) = (path.next().unwrap_or(""), path.next().unwrap_or(""));
     match (name, value) {
         ("back" | "reload" | "stop" | "home" | "tabs" | "settings" | "new" | "new-private" | "done" | "zap" | "restore" | "expand" | "get-extensions", "") => name.into(),
-        ("find-open" | "find-next" | "find-prev" | "find-close" | "share" | "save" | "goto" | "open-file", "") => name.into(),
+        ("find-open" | "find-next" | "find-prev" | "find-close" | "share" | "save" | "open-file" | "ext-file" | "print", "") => name.into(),
+        ("page", "") => {
+            let number = url.query_pairs().find(|(key, _)| key == "n").and_then(|(_, v)| v.parse().ok());
+            if let (Some(document), Some(number)) = (query(&url), number) {
+                reader::remember_page(dir, &document, number);
+            }
+            String::new()
+        }
+        ("night", "") => {
+            reader::remember_night(dir, query(&url).as_deref() == Some("1"));
+            String::new()
+        }
         ("find", "") => query(&url).map_or_else(String::new, |text| format!("find {text}")),
         ("select" | "close", id) if id.parse::<u32>().is_ok() => format!("{name} {id}"),
         ("ext-remove", id) if !id.is_empty() => {
