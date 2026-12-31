@@ -31,9 +31,16 @@ if (DATA.web) {
   row("page", "Go to the start page", "home");
   row("page", "Remove something from this page", "zap");
   row("page", "Put back everything removed on this site", "restore");
+  row("page", "Find in page", "find-open");
+  row("page", "Share", "share");
+  if (location.hash === "#pdf") {
+    row("page", "Go to page…", "goto");
+    row("page", "Save a copy", "save");
+  }
 } else {
   row("page", "Open a website to remove parts of it");
 }
+row("page", "Open a PDF from this phone", "open-file");
 DATA.engines.forEach((name, i) => row("engines", name, "engine/" + i, i === DATA.engine ? "✓" : ""));
 row("view", "Keep it small until tapped", "compact/" + (DATA.compact ? "off" : "on"), DATA.compact ? "On" : "Off");
 if (!DATA.ios) row("privacy", "Hide site lookups from your provider", "hide/" + (DATA.hide ? "off" : "on"), DATA.hide ? "On" : "Off");

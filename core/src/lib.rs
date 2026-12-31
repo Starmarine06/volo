@@ -235,7 +235,7 @@ pub fn write_settings(dir: &Path, extensions: &str, url: &str) -> std::io::Resul
     let extensions: serde_json::Value = serde_json::from_str(extensions)?;
     let (engine, blocking) = settings(dir);
     let engines: Vec<&str> = omnibox::SEARCH_ENGINES.iter().map(|(name, _)| *name).collect();
-    let data = json!({"engine": engine, "engines": engines, "blocking": blocking, "hide": hides_lookups(dir), "compact": keeps_bar_small(dir), "web": is_web(url), "extensions": extensions, "ios": IOS});
+    let data = json!({"engine": engine, "engines": engines, "blocking": blocking, "hide": hides_lookups(dir), "compact": keeps_bar_small(dir), "web": is_document(url), "extensions": extensions, "ios": IOS});
     write_data_page(dir, "settings.html", SETTINGS, &data)
 }
 
@@ -246,17 +246,26 @@ pub fn write_bar(dir: &Path) -> std::io::Result<String> {
 /// What the toolbar shows, as the fragment of the toolbar page's address.
 pub fn bar_state(url: &str, can_go_back: bool, loading: bool, tabs: u32, title: &str, icon: &str) -> String {
     // The start page and other pages of our own have neither.
-    let (title, icon) = if is_web(url) { (title, icon) } else { ("", "") };
+    let (title, icon) = if is_document(url) { (title, icon) } else { ("", "") };
     let flag = |on: bool| if on { "1" } else { "0" };
     form_urlencoded::Serializer::new(String::new())
         // The start page and error pages show as an empty address bar.
-        .append_pair("url", if is_web(url) { url } else { "" })
+        .append_pair("url", if is_document(url) { url } else { "" })
         .append_pair("back", flag(can_go_back))
         .append_pair("loading", flag(loading))
         .append_pair("tabs", &tabs.to_string())
         .append_pair("title", title)
         .append_pair("icon", icon)
         .finish()
+}
+
+fn query(url: &Url) -> Option<String> {
+    url.query_pairs().find(|(key, _)| key == "q").map(|(_, v)| v.into_owned())
+}
+
+/// A website, or a PDF the app copied in from the phone: both have a title and page tools.
+fn is_document(url: &str) -> bool {
+    is_web(url) || (url.starts_with("file:") && url.split('#').next().is_some_and(|u| u.ends_with(".pdf")))
 }
 
 /// Turns an address from the toolbar or a panel into an action for the app. Settings the core owns
@@ -272,6 +281,8 @@ pub fn command(dir: &Path, address: &str) -> String {
     let (name, value) = (path.next().unwrap_or(""), path.next().unwrap_or(""));
     match (name, value) {
         ("back" | "reload" | "stop" | "home" | "tabs" | "settings" | "new" | "new-private" | "done" | "zap" | "restore" | "expand" | "get-extensions", "") => name.into(),
+        ("find-open" | "find-next" | "find-prev" | "find-close" | "share" | "save" | "goto" | "open-file", "") => name.into(),
+        ("find", "") => query(&url).map_or_else(String::new, |text| format!("find {text}")),
         ("select" | "close", id) if id.parse::<u32>().is_ok() => format!("{name} {id}"),
         ("ext-remove", id) if !id.is_empty() => {
             // The id was percent-encoded to travel in the path.
@@ -301,8 +312,7 @@ pub fn command(dir: &Path, address: &str) -> String {
             "clear-history".into()
         }
         ("go", "") => {
-            let typed = url.query_pairs().find(|(key, _)| key == "q").map(|(_, v)| v.into_owned());
-            typed
+            query(&url)
                 .and_then(|text| omnibox::resolve(&text, omnibox::SEARCH_ENGINES[engine].1))
                 // Only web addresses: a typed file: or javascript: address goes nowhere.
                 .filter(|target| is_web(target.as_str()))
@@ -345,6 +355,18 @@ mod tests {
         assert_eq!(command(&dir, "https://volo.invalid/go?q=file%3A%2F%2F%2Fetc%2Fhosts"), "");
         assert_eq!(command(&dir, "https://volo.invalid/go?q=%20"), "");
         assert_eq!(command(&dir, "https://volo.invalid/close/x"), "");
+    }
+
+    #[test]
+    fn page_tools_are_obeyed_and_opened_pdfs_have_a_title() {
+        let dir = profile("tools");
+        let run = |a: &str| command(&dir, &format!("https://volo.invalid/{a}"));
+        assert_eq!(run("find?q=two%20words"), "find two words");
+        assert_eq!(run("find"), "");
+        assert_eq!(run("find-next"), "find-next");
+        assert_eq!(run("open-file"), "open-file");
+        assert!(bar_state("file:///x/opened/a.pdf#page=2", false, false, 1, "a.pdf", "").contains("title=a.pdf"));
+        assert!(bar_state("file:///x/start.html", false, false, 1, "Start", "").contains("title=&"));
     }
 
     #[test]

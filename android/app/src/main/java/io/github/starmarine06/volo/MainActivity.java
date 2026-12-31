@@ -2,6 +2,18 @@ package io.github.starmarine06.volo;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.text.InputType;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.URLUtil;
+import android.widget.EditText;
 import android.graphics.Bitmap;
 import android.os.Build;
 import android.os.Bundle;
@@ -29,10 +41,17 @@ import org.mozilla.geckoview.GeckoView;
 import org.mozilla.geckoview.WebExtension;
 import org.mozilla.geckoview.WebExtensionController;
 import org.mozilla.geckoview.WebRequestError;
+import org.mozilla.geckoview.WebResponse;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /** Android glue only: owns the views and sessions and passes events to Rust. No browser rules here. */
 public final class MainActivity extends Activity {
@@ -71,6 +90,7 @@ public final class MainActivity extends Activity {
         int scrollY;
         boolean back, loading;
         boolean secret; // private: nothing about it is written to disk
+        boolean pdf; // shown by the engine's document viewer
         WebExtension.Port port;
     }
 
@@ -82,6 +102,9 @@ public final class MainActivity extends Activity {
     private GeckoView page, toolbar;
     private View splash; // shown until the first screen has something on it
     private boolean panelOpen, backTaken, barSmall;
+    private boolean findOpen; // the bar is a search box
+    private String hits = ""; // "3/17", while searching
+    private static final int PICK_FILE = 1;
     private boolean compact; // setting: the bar stays small until tapped
     private static final int BAR = 72, STRIP = 30; // heights of the bar's two states, in dp
     private long barChanged;
@@ -128,6 +151,14 @@ public final class MainActivity extends Activity {
         barUrl = barPage(dir);
         bar.loadUri(barUrl);
         restoreTabs();
+        dropUnusedFiles();
+        if (state == null) open(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        open(intent);
     }
 
     // Encrypted name lookups with no fallback to the provider's, and HTTPS pages only.
@@ -174,7 +205,7 @@ public final class MainActivity extends Activity {
     // The small state is a slim strip with the icon and title. The bar slides over a page that keeps
     // its size (resizing the engine's view flashes), and Gecko is told how much of it is covered.
     private void setBarSmall(boolean small) {
-        if (small == barSmall) return;
+        if (small == barSmall || (small && findOpen)) return;
         barSmall = small;
         barChanged = System.currentTimeMillis();
         toolbar.animate().translationY(small ? dp(BAR - STRIP) : 0).setDuration(220)
@@ -305,6 +336,7 @@ public final class MainActivity extends Activity {
     }
 
     private void show(Tab tab) {
+        if (findOpen) closeFind();
         if (tab.pending) load(tab);
         if (current != null) current.session.setActive(false);
         current = tab;
@@ -351,6 +383,7 @@ public final class MainActivity extends Activity {
                     tab.shot = "";
                     if (!host(next).equals(host(tab.url))) tab.icon = "";
                 }
+                if (!noFragment(next).equals(noFragment(tab.url))) tab.pdf = false;
                 tab.url = next;
                 // Checked here, not on load requests: the stores change pages without loading.
                 String instead = storeRedirect(next);
@@ -386,6 +419,11 @@ public final class MainActivity extends Activity {
             }
 
             @Override
+            public void onExternalResponse(GeckoSession s, WebResponse response) {
+                download(tab, response);
+            }
+
+            @Override
             public void onTitleChange(GeckoSession s, String title) {
                 tab.title = title == null ? "" : title;
                 if (tab == current) showState();
@@ -413,6 +451,13 @@ public final class MainActivity extends Activity {
             public void onPageStop(GeckoSession s, boolean ok) {
                 tab.loading = false;
                 if (tab == current) showState();
+                tab.session.isPdfJs().accept(pdf -> {
+                    tab.pdf = Boolean.TRUE.equals(pdf);
+                    if (tab == current) {
+                        if (tab.pdf) hideSplash();
+                        showState();
+                    }
+                });
             }
         });
         tab.session.setScrollDelegate(new GeckoSession.ScrollDelegate() {
@@ -489,6 +534,24 @@ public final class MainActivity extends Activity {
         String value = parts.length > 1 ? parts[1] : "";
         switch (parts[0]) {
             case "back": goBack(); break;
+            case "find-open":
+                if (panelOpen) show(current);
+                findOpen = true;
+                setBarSmall(false);
+                toolbar.requestFocus();
+                showState();
+                break;
+            case "find": find(value, 0); break;
+            case "find-next": find(null, 0); break;
+            case "find-prev": find(null, GeckoSession.FINDER_FIND_BACKWARDS); break;
+            case "find-close": closeFind(); break;
+            case "share": share(); break;
+            case "save": savePdf(uri -> {}); break;
+            case "goto": goToPage(); break;
+            case "open-file":
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"), PICK_FILE);
+                break;
             case "reload": show(current); current.session.reload(); break;
             case "expand": setBarSmall(false); break;
             case "stop": current.session.stop(); break;
@@ -612,7 +675,7 @@ public final class MainActivity extends Activity {
             } catch (JSONException impossible) {
                 throw new IllegalStateException(impossible);
             }
-            showPanel(settingsPage(dir, list.toString(), current.url));
+            showPanel(settingsPage(dir, list.toString(), current.url) + (current.pdf ? "#pdf" : ""));
         });
     }
 
@@ -626,19 +689,257 @@ public final class MainActivity extends Activity {
         });
     }
 
+    // ---- Documents: search, pages, saving, sharing and opening ----
+
+    private void find(String text, int flags) {
+        GeckoSession searched = current.session;
+        searched.getFinder().setDisplayFlags(GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL);
+        if (text != null && text.isEmpty()) {
+            searched.getFinder().clear();
+            return;
+        }
+        searched.getFinder().find(text, flags).accept(result -> {
+            if (!findOpen || searched != current.session || result == null) return;
+            // The viewer may not know the total; say what it does know.
+            hits = !result.found ? "0" : result.total > 0 ? result.current + "/" + result.total : "";
+            showState();
+        });
+    }
+
+    private void closeFind() {
+        findOpen = false;
+        hits = "";
+        current.session.getFinder().clear();
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(toolbar.getWindowToken(), 0);
+        showState();
+    }
+
+    private static String noFragment(String url) {
+        int at = url.indexOf('#');
+        return at < 0 ? url : url.substring(0, at);
+    }
+
+    private void goToPage() {
+        show(current);
+        Tab tab = current;
+        EditText number = new EditText(this);
+        number.setInputType(InputType.TYPE_CLASS_NUMBER);
+        new AlertDialog.Builder(this).setTitle("Go to page").setView(number)
+                .setPositiveButton("Go", (d, w) -> {
+                    String page = number.getText().toString();
+                    if (!page.isEmpty()) tab.session.loadUri(noFragment(tab.url) + "#page=" + page);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void share() {
+        show(current);
+        if (!current.pdf) {
+            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND)
+                    .setType("text/plain").putExtra(Intent.EXTRA_TEXT, current.url), null));
+            return;
+        }
+        File folder = SharedFile.folder(this);
+        folder.mkdirs();
+        for (File old : folder.listFiles()) old.delete();
+        String name = fileName(current);
+        File file = new File(folder, name);
+        current.session.getPdfFileSaver().save().accept(response -> {
+            if (response == null || response.body == null) {
+                failed("No document to share", null);
+                return;
+            }
+            new Thread(() -> {
+                try (InputStream in = response.body; OutputStream out = new FileOutputStream(file)) {
+                    copy(in, out);
+                } catch (IOException error) {
+                    runOnUiThread(() -> failed("Could not share the document", error));
+                    return;
+                }
+                Uri uri = SharedFile.address(this, file);
+                Intent send = new Intent(Intent.ACTION_SEND).setType("application/pdf")
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                send.setClipData(ClipData.newRawUri(name, uri)); // lets the share sheet show the name
+                runOnUiThread(() -> startActivity(Intent.createChooser(send, null)));
+            }).start();
+        }, error -> failed("Could not share the document", error));
+    }
+
+    private static String fileName(Tab tab) {
+        String name = URLUtil.guessFileName(noFragment(tab.url), null, "application/pdf");
+        // ".../pdf/1706.03762" looks as if it already had an ending.
+        return name.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf") ? name : name + ".pdf";
+    }
+
+    /** Puts the document on screen, with any filled-in form fields, into Downloads. */
+    private void savePdf(Consumer<Uri> then) {
+        show(current);
+        Tab tab = current;
+        String name = fileName(tab);
+        tab.session.getPdfFileSaver().save().accept(response -> {
+            if (response == null || response.body == null) failed("No document to save", null);
+            else store(response.body, name, "application/pdf", then);
+        }, error -> failed("Could not save the document", error));
+    }
+
+    /** A link or button that sends a file instead of a page. */
+    private void download(Tab tab, WebResponse response) {
+        if (response.body == null) return;
+        String type = response.headers.get("Content-Type");
+        String name = URLUtil.guessFileName(response.uri, response.headers.get("Content-Disposition"), type);
+        boolean pdf = name.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")
+                || (type != null && type.startsWith("application/pdf"));
+        String mime = pdf ? "application/pdf"
+                : type == null ? "application/octet-stream" : type.split(";")[0].trim();
+        store(response.body, name, mime, uri -> {
+            if (!pdf || tab.pdf || Build.VERSION.SDK_INT < 29) return;
+            new AlertDialog.Builder(this).setTitle(name).setMessage("Saved to Downloads.")
+                    .setPositiveButton("Open", (d, w) -> openDocument(uri))
+                    .setNegativeButton("Close", null)
+                    .show();
+        });
+    }
+
+    /** Writes a file to Downloads off the main thread, then hands back its address. */
+    private void store(InputStream from, String name, String mime, Consumer<Uri> then) {
+        new Thread(() -> {
+            try (InputStream in = from) {
+                Uri saved;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues row = new ContentValues();
+                    row.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                    row.put(MediaStore.Downloads.MIME_TYPE, mime);
+                    row.put(MediaStore.Downloads.IS_PENDING, 1);
+                    saved = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, row);
+                    if (saved == null) throw new IOException("Downloads refused the file");
+                    try (OutputStream out = getContentResolver().openOutputStream(saved)) {
+                        copy(in, out);
+                    } catch (IOException broken) {
+                        getContentResolver().delete(saved, null, null); // no half files
+                        throw broken;
+                    }
+                    row.clear();
+                    row.put(MediaStore.Downloads.IS_PENDING, 0);
+                    getContentResolver().update(saved, row, null, null);
+                } else {
+                    // Before Android 10 the shared folder needs a permission; this one does not.
+                    File file = free(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), name);
+                    try (OutputStream out = new FileOutputStream(file)) {
+                        copy(in, out);
+                    }
+                    saved = Uri.fromFile(file);
+                }
+                Uri done = saved;
+                runOnUiThread(() -> {
+                    Toast.makeText(this, "Saved " + name, Toast.LENGTH_SHORT).show();
+                    then.accept(done);
+                });
+            } catch (IOException error) {
+                runOnUiThread(() -> failed("Could not save " + name, error));
+            }
+        }).start();
+    }
+
+    private void failed(String message, Throwable why) {
+        Log.w("Volo", message, why);
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+
+    private static void copy(InputStream in, OutputStream out) throws IOException {
+        byte[] block = new byte[65536];
+        for (int n; (n = in.read(block)) > 0; ) out.write(block, 0, n);
+    }
+
+    private static File free(File folder, String name) {
+        File file = new File(folder, name);
+        int dot = name.lastIndexOf('.') < 0 ? name.length() : name.lastIndexOf('.');
+        for (int i = 2; file.exists(); i++) {
+            file = new File(folder, name.substring(0, dot) + " (" + i + ")" + name.substring(dot));
+        }
+        return file;
+    }
+
+    /** Something another app, or the system, asked this one to show. */
+    private void open(Intent intent) {
+        Uri data = intent == null ? null : intent.getData();
+        if (data == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        String scheme = data.getScheme() == null ? "" : data.getScheme();
+        if (scheme.equals("http") || scheme.equals("https")) openAddress(data.toString());
+        else if (scheme.equals("content")) openDocument(data); // never file:, which could name our own
+    }
+
+    private void openAddress(String url) {
+        Tab tab = newTab(false);
+        tab.url = url;
+        tab.pending = true;
+        show(tab);
+    }
+
+    /** Copies a PDF in, because permission to read the original ends with this run. */
+    private void openDocument(Uri from) {
+        String name = "document.pdf";
+        try (Cursor about = getContentResolver().query(from,
+                new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (about != null && about.moveToFirst() && about.getString(0) != null) name = about.getString(0);
+        } catch (SecurityException refused) {
+            failed("Could not open the file", refused);
+            return;
+        }
+        name = name.replaceAll("[^\\p{L}\\p{N} ._()-]", "_");
+        if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")) name += ".pdf";
+        File folder = new File(dir, "opened");
+        folder.mkdirs();
+        File copy = free(folder, name);
+        new Thread(() -> {
+            try (InputStream in = getContentResolver().openInputStream(from);
+                    OutputStream out = new FileOutputStream(copy)) {
+                if (in == null) throw new IOException("Nothing to read");
+                copy(in, out);
+                runOnUiThread(() -> openAddress(Uri.fromFile(copy).toString()));
+            } catch (IOException | SecurityException error) {
+                copy.delete();
+                runOnUiThread(() -> failed("Could not open the file", error));
+            }
+        }).start();
+    }
+
+    /** Copies of opened files are kept only while a tab shows them. */
+    private void dropUnusedFiles() {
+        File[] files = new File(dir, "opened").listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            String address = Uri.fromFile(file).toString();
+            boolean used = false;
+            for (Tab tab : tabs) used |= noFragment(tab.url).equals(address);
+            if (!used) file.delete();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request == PICK_FILE && result == RESULT_OK && data != null && data.getData() != null) {
+            openDocument(data.getData());
+        }
+    }
+
     // ---- Back ----
 
     private void goBack() {
-        if (panelOpen) show(current);
+        if (findOpen) closeFind();
+        else if (panelOpen) show(current);
         else current.session.goBack();
     }
 
     private void showState() {
         boolean canGoBack = panelOpen || current.back;
-        takeBack(canGoBack);
+        takeBack(canGoBack || findOpen);
         if (barUrl == null) return;
         String state = barState(current.url, canGoBack, current.loading, tabs.size(), current.title, current.icon)
-                + (current.secret ? "&private=1" : "") + (barSmall ? "&small=1" : "");
+                + (current.secret ? "&private=1" : "") + (barSmall ? "&small=1" : "")
+                + (current.pdf && !panelOpen ? "&pdf=1" : "")
+                + (findOpen ? "&find=1&hits=" + Uri.encode(hits) : "");
         // Replacing keeps the bar from piling up a history entry, icon and all, for every change.
         bar.load(new GeckoSession.Loader().uri(barUrl + "#" + state).flags(GeckoSession.LOAD_FLAGS_REPLACE_HISTORY));
     }
@@ -657,7 +958,7 @@ public final class MainActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (panelOpen || current.back) goBack();
+        if (findOpen || panelOpen || current.back) goBack();
         else super.onBackPressed();
     }
 
