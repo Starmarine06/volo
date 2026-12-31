@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8"><title>Toolbar</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <style>/*THEME*/
-html, body { height:100%; overflow:hidden; -moz-user-select:none; user-select:none; }
-input { -moz-user-select:text; user-select:text; }
+html, body { height:100%; overflow:hidden; -moz-user-select:none; -webkit-user-select:none; user-select:none; }
+input { -moz-user-select:text; -webkit-user-select:text; user-select:text; }
 body { display:flex; align-items:center; gap:6px; padding:0 8px; }
 .round, .pill { height:52px; background:var(--card); border-radius:999px; box-shadow:var(--soft); }
 .round { color:var(--accent-text); }
@@ -34,6 +34,11 @@ body.small .pill { height:26px; background:transparent; border-color:transparent
 body.small #icon, body.small #letter { width:14px; height:14px; font-size:9px; }
 body.small #q { flex-grow:0; font-size:12px; pointer-events:none; }
 body.secret.small .pill { color:#f4ecf7; }
+#finder, body.finding > :not(#finder) { display:none; }
+body.finding #finder { display:flex; flex:1; min-width:0; align-items:center; gap:6px; }
+#finder .pill { gap:6px; }
+#f { text-align:left; min-width:0; }
+#hits { flex:none; font-size:13px; opacity:.6; }
 </style></head><body>
 <button class="round" id="back" aria-label="Back" disabled><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
 <form class="pill" id="form" action="#">
@@ -43,6 +48,15 @@ body.secret.small .pill { color:#f4ecf7; }
 <button class="round" id="new" aria-label="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
 <button class="round" id="tabs" aria-label="Tabs"><b id="count">1</b></button>
 <button class="round" id="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
+<div id="finder">
+  <button class="round" id="findclose" aria-label="Close search"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <form class="pill" id="findform" action="#">
+    <input id="f" placeholder="Find in page" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Find in page">
+    <span id="hits"></span>
+  </form>
+  <button class="round" id="prev" aria-label="Previous match"><svg viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></svg></button>
+  <button class="round" id="next" aria-label="Next match"><svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg></button>
+</div>
 <script>
 const $ = id => document.getElementById(id);
 // The core sees these addresses, acts, and cancels the load. ".invalid" can never be a real site.
@@ -63,9 +77,15 @@ function show() {
   $("icon").hidden = !icon;
   if (icon) $("icon").src = icon;
   $("letter").hidden = !!icon || !url;
-  $("letter").textContent = short(url)[0]?.toUpperCase() || "";
+  $("letter").textContent = (url.startsWith("file:") ? title : short(url))[0]?.toUpperCase() || "";
   $("count").textContent = state.get("tabs") || "1";
+  const finding = state.get("find") === "1";
+  document.body.classList.toggle("finding", finding);
+  if (!finding) $("f").value = "";
+  $("hits").textContent = finding && $("f").value ? (state.get("hits") || "") : "";
   if (document.activeElement !== $("q")) $("q").value = title;
+  // Where field-sizing is missing, this keeps the small strip's title centred.
+  $("q").size = Math.max(1, Math.min(28, (title || $("q").placeholder).length));
 }
 addEventListener("hashchange", show);
 $("q").addEventListener("focus", () => { $("q").value = url; $("q").select(); });
@@ -78,6 +98,13 @@ $("form").addEventListener("submit", event => {
 });
 $("back").addEventListener("click", () => send("back"));
 $("new").addEventListener("click", () => send("new"));
+let typing;
+const search = () => send("find?q=" + encodeURIComponent($("f").value));
+$("f").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(search, 250); });
+$("findform").addEventListener("submit", event => { event.preventDefault(); send("find-next"); });
+$("prev").addEventListener("click", () => send("find-prev"));
+$("next").addEventListener("click", () => send("find-next"));
+$("findclose").addEventListener("click", () => { $("f").blur(); send("find-close"); });
 $("tabs").addEventListener("click", () => send("tabs"));
 $("settings").addEventListener("click", () => send("settings"));
 // The small strip: a tap brings the whole bar back.

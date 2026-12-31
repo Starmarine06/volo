@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>PDF</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=5">
+<style>/*THEME*/
+body { background:var(--bg); padding:64px 0 76px; min-height:100vh; }
+svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+header { position:fixed; z-index:5; top:8px; left:8px; right:8px; height:48px; display:flex; align-items:center; gap:2px;
+  padding:0 6px; background:var(--card); border-radius:999px; box-shadow:var(--soft); transition:transform .22s ease; }
+body.away header { transform:translateY(-64px); }
+header button { width:38px; height:38px; flex:none; display:grid; place-items:center; border-radius:999px; color:var(--accent-text); }
+header button:active { background:var(--line); }
+header b { flex:1; min-width:0; padding:0 6px; font-size:14px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+header input { flex:1; min-width:0; height:38px; outline:0; padding:0 8px; }
+#hits { font-size:13px; color:var(--dim); padding:0 4px; }
+body:not(.finding) .find, body.finding .read { display:none; }
+#pages { display:flex; flex-direction:column; align-items:center; gap:10px; }
+.page { position:relative; background:#fff; box-shadow:0 2px 10px rgba(0,0,0,.18); border-radius:4px; overflow:hidden; }
+.page canvas { display:block; width:100%; height:100%; }
+body.night .page { background:#111; }
+body.night canvas { filter:invert(.9) hue-rotate(180deg); }
+.textLayer { position:absolute; inset:0; overflow:hidden; line-height:1; transform-origin:0 0; }
+.textLayer span, .textLayer br { position:absolute; white-space:pre; color:transparent; transform-origin:0 0; cursor:text; }
+.textLayer ::selection { background:rgba(224,85,58,.3); }
+.textLayer mark { background:rgba(255,200,40,.45); color:transparent; border-radius:2px; }
+.textLayer mark.now { background:rgba(224,85,58,.55); }
+.link { position:absolute; z-index:2; }
+footer { position:fixed; z-index:5; left:12px; right:12px; bottom:10px; height:52px; display:flex; align-items:center; gap:12px;
+  padding:0 8px 0 18px; background:var(--card); border-radius:999px; box-shadow:var(--soft); transition:transform .22s ease; }
+body.away footer { transform:translateY(80px); }
+footer input { flex:1; accent-color:var(--accent); min-width:0; }
+#where { min-width:74px; height:36px; padding:0 12px; border-radius:999px; background:var(--accent); color:#fff; font-weight:700; font-size:13px; }
+.sheet { position:fixed; z-index:8; inset:0; background:var(--bg); overflow:auto; padding:12px 12px 24px; }
+.sheet h2 { display:flex; align-items:center; justify-content:space-between; font-size:18px; margin:2px 4px 12px; }
+.sheet h2 button { width:40px; height:40px; display:grid; place-items:center; color:var(--accent-text); }
+#grid { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+#grid button { display:flex; flex-direction:column; align-items:center; gap:6px; font-size:12px; color:var(--dim); }
+#grid canvas, #grid i { width:100%; aspect-ratio:var(--shape); background:#fff; border-radius:8px; box-shadow:var(--soft); border:2px solid transparent; }
+#grid .now canvas, #grid .now i { border-color:var(--accent); }
+.list { background:var(--card); border-radius:14px; box-shadow:3px 3px 0 var(--edge); }
+.list button { display:flex; width:100%; text-align:left; align-items:center; gap:12px; min-height:52px; padding:0 16px; border-bottom:1px solid var(--line); }
+.list button:last-child { border-bottom:0; }
+.list em { margin-left:auto; font-style:normal; font-weight:700; color:var(--accent-text); }
+/* The menu drops from its button; a tap anywhere else puts it away. */
+#veil { position:fixed; z-index:6; inset:0; }
+#menu { position:fixed; z-index:7; top:60px; right:10px; min-width:220px; transform-origin:top right; animation:drop .16s ease;
+  box-shadow:0 12px 32px rgba(0,0,0,.25); overflow:hidden; }
+@keyframes drop { from { opacity:0; transform:scale(.85); } }
+#note { position:fixed; inset:0; display:flex; flex-direction:column; gap:12px; align-items:center; justify-content:center; padding:32px; text-align:center; z-index:4; }
+#note input { background:var(--field); border:2px solid var(--accent); border-radius:999px; padding:10px 16px; }
+#note button { background:var(--accent); color:#fff; border-radius:999px; padding:10px 24px; font-weight:700; }
+.spin { width:34px; height:34px; border-radius:50%; border:4px solid var(--line); border-top-color:var(--accent); animation:spin .8s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+</style></head><body>
+<header>
+  <button class="read" id="contents" aria-label="Contents" hidden><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
+  <b class="read" id="title"></b>
+  <button class="read" id="search" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></button>
+  <button class="read" id="thumbs" aria-label="All pages"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg></button>
+  <button class="read" id="more" aria-label="More"><svg viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3"/></svg></button>
+  <button class="find" id="done" aria-label="Close search"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <input class="find" id="q" placeholder="Search document" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <span class="find" id="hits"></span>
+  <button class="find" id="prev" aria-label="Previous match"><svg viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></svg></button>
+  <button class="find" id="next" aria-label="Next match"><svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg></button>
+</header>
+<div id="note"><div class="spin"></div></div>
+<main id="pages"></main>
+<footer hidden><input id="scrub" type="range" min="1" value="1" aria-label="Page"><button id="where"></button></footer>
+<div id="veil" hidden></div><div class="list" id="menu" role="menu" hidden></div>
+<div class="sheet" id="sheet" hidden><h2><span id="heading"></span><button id="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></h2><div id="body"></div></div>
+<script src="data.js"></script>
+<script src="pdf.min.js"></script>
+<script>
+const ABOUT = /*ABOUT*/null;
+const $ = id => document.getElementById(id);
+const make = (tag, name, parent) => { const e = document.createElement(tag); if (name) e.className = name; parent?.append(e); return e; };
+// The app sees these addresses, acts, and cancels the load.
+const send = command => { location.href = "https://volo.invalid/" + command; };
+pdfjsLib.GlobalWorkerOptions.workerSrc = "pdf.worker.min.js";
+let pdf, shape, turned = 0, current = 1, night = ABOUT.night, sharp = 1;
+let boxes = [], texts = [], found = [], at = -1;
+$("title").textContent = ABOUT.name;
+document.body.classList.toggle("night", night);
+
+// ---- Opening ----
+function fail(message) { $("note").textContent = message; $("note").hidden = false; }
+function start() {
+  const binary = atob(window.PDF), bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  window.PDF = null;
+  // isEvalSupported off: a font in a hostile document must never become script.
+  const task = pdfjsLib.getDocument({data: bytes, isEvalSupported: false});
+  task.onPassword = (unlock, reason) => {
+    const note = $("note");
+    note.textContent = reason === 2 ? "That password is not right." : "This document is locked.";
+    const box = make("input", "", note); box.type = "password"; box.placeholder = "Password";
+    const go = make("button", "", note); go.textContent = "Open";
+    go.onclick = () => { note.textContent = ""; make("div", "spin", note); unlock(box.value); };
+  };
+  task.promise.then(opened, error => fail("This PDF could not be read. " + (error?.message || "")));
+}
+async function opened(document_) {
+  pdf = document_;
+  const first = (await pdf.getPage(1)).getViewport({scale: 1});
+  shape = {width: first.width, height: first.height};
+  layout();
+  $("note").hidden = true;
+  document.querySelector("footer").hidden = false;
+  $("scrub").max = pdf.numPages;
+  go(Math.min(ABOUT.page, pdf.numPages));
+  if ((await pdf.getOutline())?.length) $("contents").hidden = false;
+  if (location.hash === "#find") openFind();
+}
+
+// ---- Pages: drawn when near the screen, dropped when far, so long documents stay light ----
+const watcher = new IntersectionObserver(seen => {
+  for (const entry of seen) {
+    const box = boxes[entry.target.dataset.n - 1];
+    box.near = entry.isIntersecting;
+    if (box.near) queue(box); else empty(box);
+  }
+}, {rootMargin: "400px 0px"});
+let drawing = Promise.resolve();
+const queue = box => drawing = drawing.then(() => box.near ? draw(box) : null);
+function size(box, width, height) {
+  const wide = innerWidth - 16;
+  box.element.style.width = wide + "px";
+  box.element.style.height = Math.round(wide * height / width) + "px";
+}
+function layout() {
+  watcher.disconnect();
+  $("pages").textContent = "";
+  boxes = [];
+  const sideways = turned % 180 !== 0;
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const element = make("div", "page", $("pages"));
+    element.dataset.n = n;
+    const box = {n, element, near: false, drawn: false, busy: false};
+    size(box, sideways ? shape.height : shape.width, sideways ? shape.width : shape.height);
+    boxes.push(box);
+    watcher.observe(element);
+  }
+}
+function empty(box) {
+  box.drawn = false;
+  const canvas = box.element.querySelector("canvas");
+  if (canvas) canvas.width = canvas.height = 0; // gives the memory back now, not at some later collection
+  box.element.textContent = "";
+}
+async function draw(box) {
+  if (box.drawn || box.busy) return;
+  box.busy = true;
+  try {
+    const page = await pdf.getPage(box.n);
+    const rotation = (page.rotate + turned) % 360;
+    const natural = page.getViewport({scale: 1, rotation});
+    size(box, natural.width, natural.height);
+    const view = page.getViewport({scale: (innerWidth - 16) / natural.width, rotation});
+    // Sharper while pinched in, but never a canvas a phone cannot hold.
+    let pixels = Math.min(devicePixelRatio, 2) * sharp;
+    pixels = Math.min(pixels, Math.sqrt((sharp > 1 ? 8e6 : 3e6) / (view.width * view.height)));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(view.width * pixels);
+    canvas.height = Math.floor(view.height * pixels);
+    await page.render({canvasContext: canvas.getContext("2d", {willReadFrequently: true}), viewport: view, transform: [pixels, 0, 0, pixels, 0, 0]}).promise;
+    if (!box.near) return;
+    box.element.textContent = "";
+    box.element.append(canvas);
+    const layer = document.createElement("div");
+    layer.className = "textLayer";
+    layer.style.setProperty("--scale-factor", view.scale);
+    const spans = [], strings = [];
+    const content = await page.getTextContent();
+    await pdfjsLib.renderTextLayer({textContentSource: content, container: layer, viewport: view, textDivs: spans, textContentItemsStr: strings}).promise;
+    if (!box.near) return;
+    box.element.append(layer);
+    box.spans = spans; box.strings = strings; box.drawn = true;
+    for (const link of await page.getAnnotations()) {
+      if (link.subtype !== "Link" || !(link.url || link.dest)) continue;
+      const [a, b, c, d] = view.convertToViewportRectangle(link.rect);
+      const area = make("div", "link", box.element);
+      Object.assign(area.style, {left: Math.min(a, c) + "px", top: Math.min(b, d) + "px", width: Math.abs(c - a) + "px", height: Math.abs(d - b) + "px"});
+      area.onclick = () => link.url ? /^https?:/.test(link.url) && send("go?q=" + encodeURIComponent(link.url)) : goTo(link.dest);
+    }
+    highlight(box);
+  } catch (error) {
+    console.error(error);
+  } finally {
+    box.busy = false;
+  }
+}
+const redraw = () => { for (const box of boxes) if (box.near) { empty(box); queue(box); } };
+let pinching;
+visualViewport.addEventListener("resize", () => {
+  clearTimeout(pinching);
+  pinching = setTimeout(() => {
+    const wanted = Math.max(1, Math.min(3, visualViewport.scale));
+    if (Math.abs(wanted - sharp) > .25) { sharp = wanted; redraw(); }
+  }, 300);
+});
+let width = innerWidth;
+addEventListener("resize", () => { if (innerWidth !== width && pdf) { width = innerWidth; const was = current; layout(); go(was); } });
+
+// ---- Where we are ----
+function go(n, offset = 0) {
+  n = Math.max(1, Math.min(pdf.numPages, n));
+  scrollTo(0, n === 1 && !offset ? 0 : boxes[n - 1].element.offsetTop - 64 + offset);
+  last = scrollY; // a jump is not reading on: the toolbars stay
+  mark(n);
+}
+async function goTo(destination) {
+  const target = typeof destination === "string" ? await pdf.getDestination(destination) : destination;
+  if (!target) return;
+  go(1 + (typeof target[0] === "object" ? await pdf.getPageIndex(target[0]) : target[0]));
+}
+let saving;
+function mark(n) {
+  current = n;
+  $("scrub").value = n;
+  $("where").textContent = n + " / " + pdf.numPages;
+  if (!ABOUT.key) return;
+  clearTimeout(saving);
+  saving = setTimeout(() => send("page?n=" + n + "&q=" + encodeURIComponent(ABOUT.key)), 900);
+}
+let last = 0, ticking = false;
+addEventListener("scroll", () => {
+  if (ticking || !pdf) return;
+  ticking = true;
+  requestAnimationFrame(() => {
+    ticking = false;
+    const middle = scrollY + innerHeight / 2;
+    const box = boxes.find(b => b.element.offsetTop + b.element.offsetHeight >= middle) || boxes.at(-1);
+    if (box && box.n !== current) mark(box.n);
+    // The bars step aside while reading on, and return on the way back.
+    if (Math.abs(scrollY - last) > 24) {
+      document.body.classList.toggle("away", scrollY > last && scrollY > 80 && !document.body.classList.contains("finding"));
+      last = scrollY;
+    }
+  });
+}, {passive: true});
+$("pages").addEventListener("click", event => {
+  if (!event.target.classList.contains("link") && !String(getSelection())) document.body.classList.toggle("away");
+});
+$("scrub").addEventListener("input", () => go(Number($("scrub").value)));
+
+// ---- Search ----
+async function textOf(n) {
+  if (texts[n] === undefined) {
+    const content = await (await pdf.getPage(n)).getTextContent();
+    texts[n] = content.items.map(item => item.str).join("").toLowerCase();
+  }
+  return texts[n];
+}
+let looking = 0;
+async function look() {
+  const wanted = $("q").value.toLowerCase(), turn = ++looking;
+  found = []; at = -1;
+  if (wanted) {
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const text = await textOf(n);
+      if (turn !== looking) return;
+      for (let i = text.indexOf(wanted); i >= 0; i = text.indexOf(wanted, i + wanted.length)) found.push({n, from: i, to: i + wanted.length});
+    }
+  }
+  if (found.length) { at = Math.max(0, found.findIndex(f => f.n >= current)); show(); }
+  else { $("hits").textContent = wanted ? "0" : ""; boxes.forEach(highlight); }
+}
+function highlight(box) {
+  if (!box.drawn) return;
+  let start = 0;
+  box.spans.forEach((span, i) => {
+    const text = box.strings[i], end = start + text.length;
+    span.textContent = "";
+    let done = 0;
+    found.forEach((f, index) => {
+      if (f.n !== box.n || f.to <= start || f.from >= end) return;
+      const from = Math.max(f.from - start, 0), to = Math.min(f.to - start, text.length);
+      span.append(text.slice(done, from));
+      make("mark", index === at ? "now" : "", span).textContent = text.slice(from, to);
+      done = to;
+    });
+    span.append(text.slice(done));
+    start = end;
+  });
+}
+async function show() {
+  const match = found[at];
+  $("hits").textContent = (at + 1) + "/" + found.length;
+  go(match.n);
+  const box = boxes[match.n - 1];
+  box.near = true;
+  for (let tries = 0; !box.drawn && tries < 100; tries++) { await queue(box); await new Promise(done => setTimeout(done, 50)); }
+  boxes.forEach(highlight);
+  box.element.querySelector("mark.now")?.scrollIntoView({block: "center"});
+}
+const step = by => { if (found.length) { at = (at + by + found.length) % found.length; show(); } };
+function openFind() {
+  document.body.classList.add("finding");
+  document.body.classList.remove("away");
+  $("q").focus();
+}
+$("search").onclick = openFind;
+$("done").onclick = () => { document.body.classList.remove("finding"); $("q").value = ""; $("q").blur(); look(); history.replaceState(null, "", "#"); };
+let typing;
+$("q").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(look, 300); });
+$("q").addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); found.length ? step(1) : look(); $("q").blur(); } });
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+addEventListener("hashchange", () => { if (location.hash === "#find" && pdf) openFind(); });
+
+// ---- Sheets: all pages, contents and the menu ----
+function sheet(title) {
+  $("heading").textContent = title;
+  $("body").textContent = "";
+  $("sheet").hidden = false;
+  document.body.style.overflow = "hidden";
+  return $("body");
+}
+function shut() {
+  $("sheet").hidden = true;
+  document.body.style.overflow = "";
+  for (const canvas of $("body").querySelectorAll("canvas")) canvas.width = canvas.height = 0;
+  $("body").textContent = "";
+}
+$("close").onclick = shut;
+const row = (list, label, action, mark_) => {
+  const button = make("button", "", list);
+  button.append(label);
+  if (mark_) make("em", "", button).textContent = mark_;
+  button.onclick = action;
+  return button;
+};
+$("thumbs").onclick = () => {
+  const grid = make("div", "", sheet("All pages"));
+  grid.id = "grid";
+  grid.style.setProperty("--shape", shape.width + "/" + shape.height);
+  let painting = Promise.resolve();
+  const lazy = new IntersectionObserver(seen => {
+    for (const {isIntersecting, target} of seen) {
+      if (!isIntersecting) continue;
+      lazy.unobserve(target);
+      painting = painting.then(async () => {
+        if ($("sheet").hidden) return;
+        const page = await pdf.getPage(Number(target.dataset.n));
+        const view = page.getViewport({scale: 140 / page.getViewport({scale: 1}).width});
+        const canvas = document.createElement("canvas");
+        canvas.width = view.width; canvas.height = view.height;
+        await page.render({canvasContext: canvas.getContext("2d", {willReadFrequently: true}), viewport: view}).promise;
+        target.firstChild.replaceWith(canvas);
+      }).catch(error => console.error(error));
+    }
+  }, {root: $("sheet"), rootMargin: "300px"});
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const button = make("button", n === current ? "now" : "", grid);
+    button.dataset.n = n;
+    make("i", "", button);
+    button.append(String(n));
+    button.onclick = () => { shut(); go(n); };
+    lazy.observe(button);
+  }
+  grid.querySelector(".now")?.scrollIntoView({block: "center"});
+};
+$("contents").onclick = async () => {
+  const list = make("div", "list", sheet("Contents"));
+  const add = (items, depth) => items.forEach(item => {
+    row(list, item.title, () => { shut(); goTo(item.dest); }).style.paddingLeft = 16 + depth * 18 + "px";
+    if (depth < 3) add(item.items || [], depth + 1);
+  });
+  add(await pdf.getOutline() || [], 0);
+};
+$("where").onclick = () => $("thumbs").onclick();
+function unfold() { $("menu").hidden = $("veil").hidden = true; }
+$("veil").onclick = unfold;
+addEventListener("scroll", unfold, {passive: true});
+$("more").onclick = () => {
+  const list = $("menu");
+  if (!list.hidden) return unfold();
+  list.textContent = "";
+  list.hidden = $("veil").hidden = false;
+  row(list, "Night mode", () => {
+    night = !night;
+    document.body.classList.toggle("night", night);
+    unfold();
+    send("night?q=" + (night ? "1" : "0"));
+  }, night ? "On" : "Off");
+  row(list, "Rotate pages", () => { unfold(); turned = (turned + 90) % 360; const was = current; layout(); go(was); });
+  row(list, "Share", () => { unfold(); send("share"); });
+  if (!ABOUT.ios) row(list, "Save to Downloads", () => { unfold(); send("save"); });
+  row(list, "Print", () => { unfold(); send("print"); });
+};
+start();
+</script></body></html>

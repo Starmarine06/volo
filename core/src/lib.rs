@@ -5,6 +5,9 @@
 #[path = "../../browser/browser/src/omnibox.rs"]
 mod omnibox;
 
+mod reader;
+pub use reader::write_reader;
+
 use std::path::Path;
 
 use serde_json::json;
@@ -21,6 +24,8 @@ const NOTE: &str = include_str!("private_note.html");
 const NOTE_STYLE: &str = include_str!("private_note.css");
 const SETTINGS: &str = include_str!("settings.html");
 const HISTORY_LIMIT: usize = 100;
+/// iOS runs on Apple's WebKit, which cannot do everything GeckoView can: the pages hide what it lacks.
+const IOS: bool = cfg!(target_os = "ios");
 const FAVORITES: [(&str, &str); 4] = [
     ("DuckDuckGo", "https://duckduckgo.com/"),
     ("Google", "https://www.google.com/"),
@@ -108,12 +113,14 @@ const ADDONS: &str = "https://addons.mozilla.org/android/";
 
 /// Whether site names are looked up over HTTPS (and only HTTPS pages loaded). On unless turned off.
 pub fn hides_lookups(dir: &Path) -> bool {
-    saved_settings(dir)["hide"].as_bool().unwrap_or(true)
+    !IOS && saved_settings(dir)["hide"].as_bool().unwrap_or(true)
 }
 
 /// The words of the private screen, with the lookup line matching the setting.
 fn with_note(dir: &Path, template: &str) -> String {
-    let lookups = if hides_lookups(dir) {
+    let lookups = if IOS {
+        "Your provider can read the names of the sites you visit."
+    } else if hides_lookups(dir) {
         "Sent encrypted to Cloudflare, so your provider cannot read or change them. You can turn this off in Settings."
     } else {
         "Turned off: your provider can read every site name you look up."
@@ -150,6 +157,7 @@ pub fn write_private(dir: &Path) -> std::io::Result<String> {
 /// Firefox add-on site instead: an extension's page or a store search becomes a search for the
 /// same name, anything else in the store its front page. None for every other address.
 pub fn store_redirect(address: &str) -> Option<String> {
+    // Firefox add-ons cannot be installed on iOS, so there is nowhere better to send anyone.
     let url = Url::parse(address).ok()?;
     let mut parts: Vec<&str> = url.path_segments()?.filter(|p| !p.is_empty()).collect();
     let store_root = match url.host_str()? {
@@ -204,7 +212,7 @@ fn write_page(dir: &Path, name: &str, html: &str) -> std::io::Result<String> {
 
 /// Writes the start page with this profile's data and returns its address.
 pub fn write_start(dir: &Path) -> std::io::Result<String> {
-    let data = json!({"favorites": FAVORITES, "history": history(dir), "blocked": blocked(dir)});
+    let data = json!({"favorites": FAVORITES, "history": history(dir), "blocked": blocked(dir), "ios": IOS});
     // "<" is escaped so no address can close the script tag early.
     let data = data.to_string().replace('<', "\\u003c");
     write_page(dir, "start.html", &START.replacen("/*DATA*/null", &data, 1))
@@ -227,7 +235,7 @@ pub fn write_settings(dir: &Path, extensions: &str, url: &str) -> std::io::Resul
     let extensions: serde_json::Value = serde_json::from_str(extensions)?;
     let (engine, blocking) = settings(dir);
     let engines: Vec<&str> = omnibox::SEARCH_ENGINES.iter().map(|(name, _)| *name).collect();
-    let data = json!({"engine": engine, "engines": engines, "blocking": blocking, "hide": hides_lookups(dir), "compact": keeps_bar_small(dir), "web": is_web(url), "extensions": extensions});
+    let data = json!({"engine": engine, "engines": engines, "blocking": blocking, "hide": hides_lookups(dir), "compact": keeps_bar_small(dir), "web": is_document(url), "extensions": extensions, "ios": IOS});
     write_data_page(dir, "settings.html", SETTINGS, &data)
 }
 
@@ -238,17 +246,26 @@ pub fn write_bar(dir: &Path) -> std::io::Result<String> {
 /// What the toolbar shows, as the fragment of the toolbar page's address.
 pub fn bar_state(url: &str, can_go_back: bool, loading: bool, tabs: u32, title: &str, icon: &str) -> String {
     // The start page and other pages of our own have neither.
-    let (title, icon) = if is_web(url) { (title, icon) } else { ("", "") };
+    let (title, icon) = if is_document(url) { (title, icon) } else { ("", "") };
     let flag = |on: bool| if on { "1" } else { "0" };
     form_urlencoded::Serializer::new(String::new())
         // The start page and error pages show as an empty address bar.
-        .append_pair("url", if is_web(url) { url } else { "" })
+        .append_pair("url", if is_document(url) { url } else { "" })
         .append_pair("back", flag(can_go_back))
         .append_pair("loading", flag(loading))
         .append_pair("tabs", &tabs.to_string())
         .append_pair("title", title)
         .append_pair("icon", icon)
         .finish()
+}
+
+fn query(url: &Url) -> Option<String> {
+    url.query_pairs().find(|(key, _)| key == "q").map(|(_, v)| v.into_owned())
+}
+
+/// A website, or a PDF the app copied in from the phone: both have a title and page tools.
+fn is_document(url: &str) -> bool {
+    is_web(url) || (url.starts_with("file:") && url.split('#').next().is_some_and(|u| u.ends_with(".pdf")))
 }
 
 /// Turns an address from the toolbar or a panel into an action for the app. Settings the core owns
@@ -264,6 +281,19 @@ pub fn command(dir: &Path, address: &str) -> String {
     let (name, value) = (path.next().unwrap_or(""), path.next().unwrap_or(""));
     match (name, value) {
         ("back" | "reload" | "stop" | "home" | "tabs" | "settings" | "new" | "new-private" | "done" | "zap" | "restore" | "expand" | "get-extensions", "") => name.into(),
+        ("find-open" | "find-next" | "find-prev" | "find-close" | "share" | "save" | "open-file" | "ext-file" | "print", "") => name.into(),
+        ("page", "") => {
+            let number = url.query_pairs().find(|(key, _)| key == "n").and_then(|(_, v)| v.parse().ok());
+            if let (Some(document), Some(number)) = (query(&url), number) {
+                reader::remember_page(dir, &document, number);
+            }
+            String::new()
+        }
+        ("night", "") => {
+            reader::remember_night(dir, query(&url).as_deref() == Some("1"));
+            String::new()
+        }
+        ("find", "") => query(&url).map_or_else(String::new, |text| format!("find {text}")),
         ("select" | "close", id) if id.parse::<u32>().is_ok() => format!("{name} {id}"),
         ("ext-remove", id) if !id.is_empty() => {
             // The id was percent-encoded to travel in the path.
@@ -293,8 +323,7 @@ pub fn command(dir: &Path, address: &str) -> String {
             "clear-history".into()
         }
         ("go", "") => {
-            let typed = url.query_pairs().find(|(key, _)| key == "q").map(|(_, v)| v.into_owned());
-            typed
+            query(&url)
                 .and_then(|text| omnibox::resolve(&text, omnibox::SEARCH_ENGINES[engine].1))
                 // Only web addresses: a typed file: or javascript: address goes nowhere.
                 .filter(|target| is_web(target.as_str()))
@@ -306,6 +335,8 @@ pub fn command(dir: &Path, address: &str) -> String {
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(target_os = "ios", test))]
+mod ios;
 
 #[cfg(test)]
 mod tests {
@@ -335,6 +366,18 @@ mod tests {
         assert_eq!(command(&dir, "https://volo.invalid/go?q=file%3A%2F%2F%2Fetc%2Fhosts"), "");
         assert_eq!(command(&dir, "https://volo.invalid/go?q=%20"), "");
         assert_eq!(command(&dir, "https://volo.invalid/close/x"), "");
+    }
+
+    #[test]
+    fn page_tools_are_obeyed_and_opened_pdfs_have_a_title() {
+        let dir = profile("tools");
+        let run = |a: &str| command(&dir, &format!("https://volo.invalid/{a}"));
+        assert_eq!(run("find?q=two%20words"), "find two words");
+        assert_eq!(run("find"), "");
+        assert_eq!(run("find-next"), "find-next");
+        assert_eq!(run("open-file"), "open-file");
+        assert!(bar_state("file:///x/opened/a.pdf#page=2", false, false, 1, "a.pdf", "").contains("title=a.pdf"));
+        assert!(bar_state("file:///x/start.html", false, false, 1, "Start", "").contains("title=&"));
     }
 
     #[test]
