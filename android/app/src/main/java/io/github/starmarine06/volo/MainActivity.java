@@ -783,6 +783,7 @@ public final class MainActivity extends Activity {
         tab.document = document;
         if (tab == current && !panelOpen) {
             showInPage(reader);
+            tab.session.setActive(false);
             reader.setActive(true);
         }
     }
@@ -793,7 +794,10 @@ public final class MainActivity extends Activity {
         if (reader == null) return;
         tab.reader = null;
         tab.document = null;
-        if (tab == current && !panelOpen) showInPage(tab.session);
+        if (tab == current && !panelOpen) {
+            showInPage(tab.session);
+            tab.session.setActive(true);
+        }
         reader.close();
         readerFile(tab, "doc-").delete();
         new File(dir, "reader/data-" + tab.id + ".js").delete();
