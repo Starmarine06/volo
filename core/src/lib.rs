@@ -21,6 +21,8 @@ const NOTE: &str = include_str!("private_note.html");
 const NOTE_STYLE: &str = include_str!("private_note.css");
 const SETTINGS: &str = include_str!("settings.html");
 const HISTORY_LIMIT: usize = 100;
+/// iOS runs on Apple's WebKit, which cannot do everything GeckoView can: the pages hide what it lacks.
+const IOS: bool = cfg!(target_os = "ios");
 const FAVORITES: [(&str, &str); 4] = [
     ("DuckDuckGo", "https://duckduckgo.com/"),
     ("Google", "https://www.google.com/"),
@@ -108,12 +110,14 @@ const ADDONS: &str = "https://addons.mozilla.org/android/";
 
 /// Whether site names are looked up over HTTPS (and only HTTPS pages loaded). On unless turned off.
 pub fn hides_lookups(dir: &Path) -> bool {
-    saved_settings(dir)["hide"].as_bool().unwrap_or(true)
+    !IOS && saved_settings(dir)["hide"].as_bool().unwrap_or(true)
 }
 
 /// The words of the private screen, with the lookup line matching the setting.
 fn with_note(dir: &Path, template: &str) -> String {
-    let lookups = if hides_lookups(dir) {
+    let lookups = if IOS {
+        "Your provider can read the names of the sites you visit."
+    } else if hides_lookups(dir) {
         "Sent encrypted to Cloudflare, so your provider cannot read or change them. You can turn this off in Settings."
     } else {
         "Turned off: your provider can read every site name you look up."
@@ -150,6 +154,10 @@ pub fn write_private(dir: &Path) -> std::io::Result<String> {
 /// Firefox add-on site instead: an extension's page or a store search becomes a search for the
 /// same name, anything else in the store its front page. None for every other address.
 pub fn store_redirect(address: &str) -> Option<String> {
+    // Firefox add-ons cannot be installed on iOS, so there is nowhere better to send anyone.
+    if IOS {
+        return None;
+    }
     let url = Url::parse(address).ok()?;
     let mut parts: Vec<&str> = url.path_segments()?.filter(|p| !p.is_empty()).collect();
     let store_root = match url.host_str()? {
@@ -204,7 +212,7 @@ fn write_page(dir: &Path, name: &str, html: &str) -> std::io::Result<String> {
 
 /// Writes the start page with this profile's data and returns its address.
 pub fn write_start(dir: &Path) -> std::io::Result<String> {
-    let data = json!({"favorites": FAVORITES, "history": history(dir), "blocked": blocked(dir)});
+    let data = json!({"favorites": FAVORITES, "history": history(dir), "blocked": blocked(dir), "ios": IOS});
     // "<" is escaped so no address can close the script tag early.
     let data = data.to_string().replace('<', "\\u003c");
     write_page(dir, "start.html", &START.replacen("/*DATA*/null", &data, 1))
@@ -227,7 +235,7 @@ pub fn write_settings(dir: &Path, extensions: &str, url: &str) -> std::io::Resul
     let extensions: serde_json::Value = serde_json::from_str(extensions)?;
     let (engine, blocking) = settings(dir);
     let engines: Vec<&str> = omnibox::SEARCH_ENGINES.iter().map(|(name, _)| *name).collect();
-    let data = json!({"engine": engine, "engines": engines, "blocking": blocking, "hide": hides_lookups(dir), "compact": keeps_bar_small(dir), "web": is_web(url), "extensions": extensions});
+    let data = json!({"engine": engine, "engines": engines, "blocking": blocking, "hide": hides_lookups(dir), "compact": keeps_bar_small(dir), "web": is_web(url), "extensions": extensions, "ios": IOS});
     write_data_page(dir, "settings.html", SETTINGS, &data)
 }
 
@@ -306,6 +314,8 @@ pub fn command(dir: &Path, address: &str) -> String {
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(target_os = "ios", test))]
+mod ios;
 
 #[cfg(test)]
 mod tests {

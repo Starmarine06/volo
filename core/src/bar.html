@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8"><title>Toolbar</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <style>/*THEME*/
-html, body { height:100%; overflow:hidden; -moz-user-select:none; user-select:none; }
-input { -moz-user-select:text; user-select:text; }
+html, body { height:100%; overflow:hidden; -moz-user-select:none; -webkit-user-select:none; user-select:none; }
+input { -moz-user-select:text; -webkit-user-select:text; user-select:text; }
 body { display:flex; align-items:center; gap:6px; padding:0 8px; }
 .round, .pill { height:52px; background:var(--card); border-radius:999px; box-shadow:var(--soft); }
 .round { color:var(--accent-text); }
@@ -66,6 +66,8 @@ function show() {
   $("letter").textContent = short(url)[0]?.toUpperCase() || "";
   $("count").textContent = state.get("tabs") || "1";
   if (document.activeElement !== $("q")) $("q").value = title;
+  // Where field-sizing is missing, this keeps the small strip's title centred.
+  $("q").size = Math.max(1, Math.min(28, (title || $("q").placeholder).length));
 }
 addEventListener("hashchange", show);
 $("q").addEventListener("focus", () => { $("q").value = url; $("q").select(); });

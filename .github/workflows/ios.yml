@@ -1,0 +1,77 @@
+name: ios
+
+# There is no Mac at home: this builds the app and walks it through its screens on a simulator.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios]
+    paths: ["core/**", "ios/**", "browser/browser/src/omnibox.rs", ".github/workflows/ios.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build + simulator screenshots
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim,aarch64-apple-ios
+      - name: Core
+        run: |
+          cargo test --manifest-path core/Cargo.toml --locked
+          cargo build --release --locked --manifest-path core/Cargo.toml --target aarch64-apple-ios-sim
+          cargo build --release --locked --manifest-path core/Cargo.toml --target aarch64-apple-ios
+      - name: Project
+        run: brew install xcodegen && cd ios && xcodegen
+      - name: Simulator build
+        run: |
+          cd ios
+          xcodebuild -project Volo.xcodeproj -scheme Volo -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath build -quiet build
+      - name: Device build (unsigned)
+        run: |
+          cd ios
+          xcodebuild -project Volo.xcodeproj -scheme Volo -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet build
+          mkdir -p Payload && cp -r build/Build/Products/Release-iphoneos/Volo.app Payload/
+          zip -qr Volo-unsigned.ipa Payload
+      - name: Screenshots
+        run: |
+          set -x
+          udid=$(xcrun simctl list devices available | grep -m1 -E "iPhone 1[5-7] " | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot "$udid" && xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" ios/build/Build/Products/Debug-iphonesimulator/Volo.app
+          mkdir shots
+          shot() { # name, seconds to wait, commands
+            xcrun simctl terminate "$udid" io.github.starmarine06.volo || true
+            SIMCTL_CHILD_VOLO_OPEN="$3" xcrun simctl launch "$udid" io.github.starmarine06.volo
+            sleep "$2"
+            xcrun simctl io "$udid" screenshot "shots/$1.png"
+            xcrun simctl spawn "$udid" launchctl list | grep -q io.github.starmarine06.volo || echo "::error::Volo is not running after $1"
+          }
+          shot 1-start 15 ""
+          shot 2-page 25 "go?q=wikipedia.org"
+          shot 3-tabs 30 "go?q=wikipedia.org new tabs"
+          shot 4-settings 25 "go?q=wikipedia.org settings"
+          shot 5-private 20 "new-private"
+          shot 6-small 30 "go?q=wikipedia.org compact/on done"
+          shot 7-restored 20 "compact/off done"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-screenshots
+          path: shots/
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: volo-ios-unsigned
+          path: ios/Volo-unsigned.ipa
+          retention-days: 3

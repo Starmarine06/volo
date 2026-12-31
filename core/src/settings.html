@@ -36,9 +36,10 @@ if (DATA.web) {
 }
 DATA.engines.forEach((name, i) => row("engines", name, "engine/" + i, i === DATA.engine ? "✓" : ""));
 row("view", "Keep it small until tapped", "compact/" + (DATA.compact ? "off" : "on"), DATA.compact ? "On" : "Off");
-row("privacy", "Hide site lookups from your provider", "hide/" + (DATA.hide ? "off" : "on"), DATA.hide ? "On" : "Off");
+if (!DATA.ios) row("privacy", "Hide site lookups from your provider", "hide/" + (DATA.hide ? "off" : "on"), DATA.hide ? "On" : "Off");
 row("privacy", "Block trackers", "blocking/" + (DATA.blocking ? "off" : "on"), DATA.blocking ? "On" : "Off");
 row("privacy", "Clear history", "clear-history");
+if (DATA.ios) for (const id of ["extensions"]) { const list = document.getElementById(id); list.previousElementSibling.hidden = list.hidden = true; }
 for (const ext of DATA.extensions) row("extensions", ext.name, "ext-remove/" + encodeURIComponent(ext.id), "Remove");
 row("extensions", "Get extensions", "get-extensions");
 </script></body></html>
