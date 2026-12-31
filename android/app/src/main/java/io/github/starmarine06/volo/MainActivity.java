@@ -616,6 +616,10 @@ public final class MainActivity extends Activity {
                 save();
                 showSettings();
                 break;
+            case "privacy-policy":
+                show(newTab(true));
+                current.session.loadUri("https://devnambiar.in/volo/android/privacy");
+                break;
             case "get-extensions":
                 show(newTab(true));
                 current.session.loadUri("https://addons.mozilla.org/android/");

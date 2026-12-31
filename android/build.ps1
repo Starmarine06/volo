@@ -1,5 +1,6 @@
 # Builds the Rust library and the APK. Phone: .\build.ps1   Emulator: .\build.ps1 -Abi x86_64
-param([ValidateSet('arm64-v8a', 'x86_64')][string]$Abi = 'arm64-v8a', [switch]$Release)
+# Play upload file: .\build.ps1 -Bundle
+param([ValidateSet('arm64-v8a', 'x86_64')][string]$Abi = 'arm64-v8a', [switch]$Release, [switch]$Bundle)
 $ErrorActionPreference = 'Stop'
 
 $target = @{ 'arm64-v8a' = 'aarch64-linux-android'; 'x86_64' = 'x86_64-linux-android' }[$Abi]
@@ -18,5 +19,5 @@ Copy-Item "$PSScriptRoot\..\core\target\$target\release\libvolo.so" "$libs\$Abi\
 $env:ANDROID_HOME = $sdk
 $env:JAVA_HOME = (Get-ChildItem 'C:\Program Files\Eclipse Adoptium', 'C:\Program Files\Java' -Directory -ErrorAction SilentlyContinue |
     Where-Object Name -match '^jdk-?21' | Select-Object -First 1).FullName
-& "$PSScriptRoot\gradlew.bat" -p $PSScriptRoot $(if ($Release) { 'assembleRelease' } else { 'assembleDebug' }) "-Pabi=$Abi" --console=plain
+& "$PSScriptRoot\gradlew.bat" -p $PSScriptRoot $(if ($Bundle) { 'bundleRelease' } elseif ($Release) { 'assembleRelease' } else { 'assembleDebug' }) "-Pabi=$Abi" --console=plain
 exit $LASTEXITCODE
