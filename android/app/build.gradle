@@ -1,0 +1,34 @@
+plugins { id 'com.android.application' }
+
+// arm64-v8a for phones, x86_64 for the emulator: gradlew assembleDebug -Pabi=x86_64
+def abi = findProperty('abi') ?: 'arm64-v8a'
+
+configurations.all {
+    // androidx.core 1.19 needs AGP 9.1.
+    resolutionStrategy { force 'androidx.core:core:1.16.0' }
+}
+
+android {
+    namespace 'io.github.starmarine06.volo'
+    compileSdk 37
+    defaultConfig {
+        applicationId 'io.github.starmarine06.volo'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+        ndk { abiFilters abi }
+    }
+    buildTypes {
+        // Signed with the debug key so it installs for testing. A store upload needs a real key.
+        release { signingConfig signingConfigs.debug }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "org.mozilla.geckoview:geckoview-omni-${abi}:162.0.20261218144139"
+}

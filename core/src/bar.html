@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Toolbar</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<style>/*THEME*/
+html, body { height:100%; overflow:hidden; -moz-user-select:none; user-select:none; }
+input { -moz-user-select:text; user-select:text; }
+body { display:flex; align-items:center; gap:6px; padding:0 8px; }
+.round, .pill { height:52px; background:var(--card); border-radius:999px; box-shadow:var(--soft); }
+.round { color:var(--accent-text); }
+.round { width:44px; height:48px; flex:none; display:grid; place-items:center; }
+.round:disabled { opacity:.35; }
+.pill { flex:1; min-width:0; display:flex; align-items:center; padding:0 6px; background:var(--field); border:2px solid var(--accent); }
+body.secret { background:#2a2130; }
+#count { width:24px; height:24px; display:grid; place-items:center; border:2px solid currentColor; border-radius:7px; font-size:12px; }
+.pill button { width:40px; height:40px; flex:none; display:grid; place-items:center; }
+.pill .mascot { width:32px; height:32px; }
+input { flex:1; min-width:0; height:100%; text-align:center; font-size:17px; outline:0; }
+svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.pill { padding:0 14px; gap:9px; }
+#icon, #letter { width:20px; height:20px; flex:none; border-radius:5px; }
+#letter { display:grid; place-items:center; background:var(--accent); color:#fff; font:800 11px/1 system-ui,sans-serif; font-style:normal; }
+#q { text-align:left; text-overflow:ellipsis; min-width:0; }
+/* The two states. The app slides this view down over the screen edge for the small one, so
+   everything hangs from the top. */
+body { align-items:flex-start; padding-top:10px; transition:padding .22s ease, gap .22s ease; }
+.round { overflow:hidden; min-width:0; transition:width .22s ease, height .22s ease, opacity .18s ease, transform .22s ease; }
+.pill { justify-content:center; transition:height .22s ease, background-color .22s ease, border-color .22s ease, box-shadow .22s ease; }
+#q { flex:1 1 auto; field-sizing:content; transition:flex-grow .22s ease, font-size .22s ease; }
+#icon, #letter { transition:width .22s ease, height .22s ease, font-size .22s ease; }
+.round { margin-top:2px; }
+body.small { gap:0; padding-top:2px; }
+body.small .round { margin-top:0; width:0; height:26px; opacity:0; transform:scale(.5); pointer-events:none; }
+body.small .pill { height:26px; background:transparent; border-color:transparent; box-shadow:none; }
+body.small #icon, body.small #letter { width:14px; height:14px; font-size:9px; }
+body.small #q { flex-grow:0; font-size:12px; pointer-events:none; }
+body.secret.small .pill { color:#f4ecf7; }
+</style></head><body>
+<button class="round" id="back" aria-label="Back" disabled><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+<form class="pill" id="form" action="#">
+  <img id="icon" alt="" hidden><i id="letter" aria-hidden="true" hidden></i>
+  <input id="q" placeholder="Search" enterkeyhint="go" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Address">
+</form>
+<button class="round" id="new" aria-label="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+<button class="round" id="tabs" aria-label="Tabs"><b id="count">1</b></button>
+<button class="round" id="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
+<script>
+const $ = id => document.getElementById(id);
+// The core sees these addresses, acts, and cancels the load. ".invalid" can never be a real site.
+const send = command => { location.href = "https://volo.invalid/" + command; };
+let url = "", title = "";
+const short = u => u.replace(/^https?:\/\/(www\.|m\.)?/, "").split("/")[0];
+function show() {
+  const state = new URLSearchParams(location.hash.slice(1));
+  url = state.get("url") || "";
+  title = state.get("title") || short(url);
+  const secret = state.get("private") === "1";
+  document.body.classList.toggle("secret", secret);
+  document.body.classList.toggle("small", state.get("small") === "1");
+  $("q").placeholder = secret ? "Private search" : "Search";
+  loading = state.get("loading") === "1";
+  $("back").disabled = state.get("back") !== "1";
+  const icon = state.get("icon") || "";
+  $("icon").hidden = !icon;
+  if (icon) $("icon").src = icon;
+  $("letter").hidden = !!icon || !url;
+  $("letter").textContent = short(url)[0]?.toUpperCase() || "";
+  $("count").textContent = state.get("tabs") || "1";
+  if (document.activeElement !== $("q")) $("q").value = title;
+}
+addEventListener("hashchange", show);
+$("q").addEventListener("focus", () => { $("q").value = url; $("q").select(); });
+$("q").addEventListener("blur", () => { $("q").value = title; });
+$("form").addEventListener("submit", event => {
+  event.preventDefault();
+  const typed = $("q").value;
+  $("q").blur();
+  send("go?q=" + encodeURIComponent(typed));
+});
+$("back").addEventListener("click", () => send("back"));
+$("new").addEventListener("click", () => send("new"));
+$("tabs").addEventListener("click", () => send("tabs"));
+$("settings").addEventListener("click", () => send("settings"));
+// The small strip: a tap brings the whole bar back.
+addEventListener("click", () => { if (document.body.classList.contains("small")) send("expand"); });
+show();
+</script></body></html>

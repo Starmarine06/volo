@@ -1,12 +1,7 @@
-# Build output and local tool state
 build/
 .gradle/
-.idea/
-*.iml
+target/
+jniLibs/
 local.properties
-.cxx/
-.externalNativeBuild/
 *.apk
-*.aab
 *.keystore
-*.jks

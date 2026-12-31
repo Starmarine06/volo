@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Temporary name. Replace when the app name is decided. -->
     <string name="app_name">Volo</string>
+    <string name="firefox_instead">Volo runs Firefox add-ons, so here is that site</string>
 </resources>

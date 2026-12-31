@@ -1,0 +1,7 @@
+<resources>
+    <style name="Volo" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- Dark status icons on the light paper colour. -->
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">@drawable/splash</item>
+    </style>
+</resources>

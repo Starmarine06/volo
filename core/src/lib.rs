@@ -1,0 +1,459 @@
+//! Volo's core for phones: the pages, the toolbar commands and what is remembered. Address-bar rules
+//! come straight from the desktop browser's source, so the two cannot drift apart.
+
+#[allow(dead_code)]
+#[path = "../../browser/browser/src/omnibox.rs"]
+mod omnibox;
+
+use std::path::Path;
+
+use serde_json::json;
+use url::{Url, form_urlencoded};
+
+const THEME: &str = include_str!("theme.css");
+/// The mascot and the waves of the desktop start page.
+const ART: &str = include_str!("art.css");
+const START: &str = include_str!("start.html");
+const BAR: &str = include_str!("bar.html");
+const TABS: &str = include_str!("tabs.html");
+const PRIVATE: &str = include_str!("private.html");
+const NOTE: &str = include_str!("private_note.html");
+const NOTE_STYLE: &str = include_str!("private_note.css");
+const SETTINGS: &str = include_str!("settings.html");
+const HISTORY_LIMIT: usize = 100;
+const FAVORITES: [(&str, &str); 4] = [
+    ("DuckDuckGo", "https://duckduckgo.com/"),
+    ("Google", "https://www.google.com/"),
+    ("Wikipedia", "https://www.wikipedia.org/"),
+    ("YouTube", "https://m.youtube.com/"),
+];
+
+fn history(dir: &Path) -> Vec<String> {
+    std::fs::read(dir.join("history.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn blocked(dir: &Path) -> u64 {
+    std::fs::read_to_string(dir.join("blocked"))
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(0)
+}
+
+fn theme() -> String {
+    THEME.replacen("\n/*ART*/\n", &format!("\n{ART}"), 1)
+}
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// The chosen search engine (an index into the desktop's list) and whether trackers are blocked.
+pub fn settings(dir: &Path) -> (usize, bool) {
+    let saved = saved_settings(dir);
+    let engine = saved["engine"].as_u64().unwrap_or(0) as usize;
+    let engine = if engine < omnibox::SEARCH_ENGINES.len() { engine } else { 0 };
+    (engine, saved["blocking"].as_bool().unwrap_or(true))
+}
+
+fn saved_settings(dir: &Path) -> serde_json::Value {
+    std::fs::read(dir.join("settings.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Whether the address bar stays a small strip until it is tapped.
+pub fn keeps_bar_small(dir: &Path) -> bool {
+    saved_settings(dir)["compact"].as_bool().unwrap_or(false)
+}
+
+fn save_settings(dir: &Path, engine: usize, blocking: bool, hide: bool) {
+    write_all_settings(dir, engine, blocking, hide, keeps_bar_small(dir));
+}
+
+fn write_all_settings(dir: &Path, engine: usize, blocking: bool, hide: bool, compact: bool) {
+    let all = json!({"engine": engine, "blocking": blocking, "hide": hide, "compact": compact});
+    let _ = std::fs::write(dir.join("settings.json"), all.to_string());
+}
+
+/// Keeps the open tabs for the next launch. Written beside the old file and renamed over it, so a
+/// kill half-way through cannot lose them.
+pub fn save_tabs(dir: &Path, tabs: &str) {
+    let temp = dir.join("tabs.tmp");
+    if std::fs::write(&temp, tabs).is_ok() {
+        let _ = std::fs::rename(temp, dir.join("tabs.json"));
+    }
+}
+
+/// The tabs of the last run, a JSON list of {url, title, active, state}. A damaged file gives none,
+/// and an address that is not a web page comes back as "", the start page.
+pub fn saved_tabs(dir: &Path) -> String {
+    let mut tabs: Vec<serde_json::Value> = std::fs::read(dir.join("tabs.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    tabs.retain(serde_json::Value::is_object);
+    for tab in &mut tabs {
+        if !is_web(tab["url"].as_str().unwrap_or("")) {
+            tab["url"] = "".into();
+        }
+    }
+    serde_json::Value::from(tabs).to_string()
+}
+
+const ADDONS: &str = "https://addons.mozilla.org/android/";
+
+/// Whether site names are looked up over HTTPS (and only HTTPS pages loaded). On unless turned off.
+pub fn hides_lookups(dir: &Path) -> bool {
+    saved_settings(dir)["hide"].as_bool().unwrap_or(true)
+}
+
+/// The words of the private screen, with the lookup line matching the setting.
+fn with_note(dir: &Path, template: &str) -> String {
+    let lookups = if hides_lookups(dir) {
+        "Sent encrypted to Cloudflare, so your provider cannot read or change them. You can turn this off in Settings."
+    } else {
+        "Turned off: your provider can read every site name you look up."
+    };
+    template
+        .replacen("/*NOTESTYLE*/", NOTE_STYLE, 1)
+        .replacen("<!--NOTE-->", &NOTE.replace("{{LOOKUPS}}", lookups), 1)
+}
+
+/// What a tab shows when a page cannot be loaded, as a data: address.
+pub fn error_page(dir: &Path) -> String {
+    let hint = if hides_lookups(dir) {
+        "<p>Volo is set to look up site names through Cloudflare and to open secure (HTTPS) pages only. \
+         Some networks block that: you can turn off <b>Hide site lookups</b> in Settings.</p>"
+    } else {
+        ""
+    };
+    let html = format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Page not loaded</title>\
+         <body style='margin:0;padding:64px 28px;background:#ece2d0;color:#3b2a1a;font:15px/1.55 system-ui,sans-serif'>\
+         <h1 style='font-size:22px;color:#c4492f'>This page did not load</h1>\
+         <p>Check the address and your connection, then reload.</p>{hint}"
+    );
+    let encoded: String = form_urlencoded::byte_serialize(html.as_bytes()).collect();
+    format!("data:text/html;charset=utf-8,{}", encoded.replace('+', "%20"))
+}
+
+/// The page a new private tab opens on.
+pub fn write_private(dir: &Path) -> std::io::Result<String> {
+    write_page(dir, "private.html", &with_note(dir, PRIVATE))
+}
+
+/// Chrome Web Store and Edge Add-ons packages cannot be installed here, so their pages lead to the
+/// Firefox add-on site instead: an extension's page or a store search becomes a search for the
+/// same name, anything else in the store its front page. None for every other address.
+pub fn store_redirect(address: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+    let mut parts: Vec<&str> = url.path_segments()?.filter(|p| !p.is_empty()).collect();
+    let store_root = match url.host_str()? {
+        "chromewebstore.google.com" => None,
+        "chrome.google.com" => Some("webstore"),
+        "microsoftedge.microsoft.com" => Some("addons"),
+        _ => return None,
+    };
+    if let Some(root) = store_root {
+        if parts.first() != Some(&root) {
+            return None;
+        }
+        parts.remove(0);
+    }
+    // /detail/<name>/<id> and /search/<words>. A detail address with only an id names nothing.
+    let name = match parts.iter().position(|p| *p == "detail" || *p == "search") {
+        Some(at) if parts[at] == "search" => parts.get(at + 1),
+        Some(at) if parts.len() > at + 2 => parts.get(at + 1),
+        _ => None,
+    };
+    let Some(name) = name else { return Some(ADDONS.into()) };
+    let words = form_urlencoded::parse(format!("n={name}").as_bytes()).next()?.1.replace('-', " ");
+    let mut search = Url::parse(ADDONS).ok()?.join("search/").ok()?;
+    search.query_pairs_mut().append_pair("q", &words);
+    Some(search.into())
+}
+
+/// Puts a visited page at the top of the history.
+pub fn visited(dir: &Path, url: &str) {
+    if !is_web(url) {
+        return;
+    }
+    let mut list = history(dir);
+    list.retain(|old| old != url);
+    list.insert(0, url.to_owned());
+    list.truncate(HISTORY_LIMIT);
+    let _ = std::fs::write(dir.join("history.json"), json!(list).to_string());
+}
+
+/// Counts one tracker the engine stopped.
+pub fn tracker_blocked(dir: &Path) {
+    let _ = std::fs::write(dir.join("blocked"), (blocked(dir) + 1).to_string());
+}
+
+fn write_page(dir: &Path, name: &str, html: &str) -> std::io::Result<String> {
+    let path = dir.join(name);
+    std::fs::write(&path, html.replacen("/*THEME*/", &theme(), 1))?;
+    Url::from_file_path(&path)
+        .map(String::from)
+        .map_err(|()| std::io::Error::other("profile folder is not an absolute path"))
+}
+
+/// Writes the start page with this profile's data and returns its address.
+pub fn write_start(dir: &Path) -> std::io::Result<String> {
+    let data = json!({"favorites": FAVORITES, "history": history(dir), "blocked": blocked(dir)});
+    // "<" is escaped so no address can close the script tag early.
+    let data = data.to_string().replace('<', "\\u003c");
+    write_page(dir, "start.html", &START.replacen("/*DATA*/null", &data, 1))
+}
+
+/// A page filled with data. "<" is escaped so no title can close the script tag early.
+fn write_data_page(dir: &Path, name: &str, template: &str, data: &serde_json::Value) -> std::io::Result<String> {
+    let data = data.to_string().replace('<', "\\u003c");
+    write_page(dir, name, &template.replacen("/*DATA*/null", &data, 1))
+}
+
+/// The tab switcher. `tabs` is a JSON list of {id, title, url, active}.
+pub fn write_tabs(dir: &Path, tabs: &str) -> std::io::Result<String> {
+    let tabs: serde_json::Value = serde_json::from_str(tabs)?;
+    write_data_page(dir, "tabs.html", &with_note(dir, TABS), &tabs)
+}
+
+/// The settings page. `extensions` is a JSON list of {id, name}; `url` is the page behind it.
+pub fn write_settings(dir: &Path, extensions: &str, url: &str) -> std::io::Result<String> {
+    let extensions: serde_json::Value = serde_json::from_str(extensions)?;
+    let (engine, blocking) = settings(dir);
+    let engines: Vec<&str> = omnibox::SEARCH_ENGINES.iter().map(|(name, _)| *name).collect();
+    let data = json!({"engine": engine, "engines": engines, "blocking": blocking, "hide": hides_lookups(dir), "compact": keeps_bar_small(dir), "web": is_web(url), "extensions": extensions});
+    write_data_page(dir, "settings.html", SETTINGS, &data)
+}
+
+pub fn write_bar(dir: &Path) -> std::io::Result<String> {
+    write_page(dir, "bar.html", BAR)
+}
+
+/// What the toolbar shows, as the fragment of the toolbar page's address.
+pub fn bar_state(url: &str, can_go_back: bool, loading: bool, tabs: u32, title: &str, icon: &str) -> String {
+    // The start page and other pages of our own have neither.
+    let (title, icon) = if is_web(url) { (title, icon) } else { ("", "") };
+    let flag = |on: bool| if on { "1" } else { "0" };
+    form_urlencoded::Serializer::new(String::new())
+        // The start page and error pages show as an empty address bar.
+        .append_pair("url", if is_web(url) { url } else { "" })
+        .append_pair("back", flag(can_go_back))
+        .append_pair("loading", flag(loading))
+        .append_pair("tabs", &tabs.to_string())
+        .append_pair("title", title)
+        .append_pair("icon", icon)
+        .finish()
+}
+
+/// Turns an address from the toolbar or a panel into an action for the app. Settings the core owns
+/// are changed here; the reply is then "settings" (show them again) or "blocking on|off".
+pub fn command(dir: &Path, address: &str) -> String {
+    let Ok(url) = Url::parse(address) else { return String::new() };
+    if url.host_str() != Some("volo.invalid") {
+        return String::new();
+    }
+    let (engine, blocking) = settings(dir);
+    let hide = hides_lookups(dir);
+    let mut path = url.path().trim_start_matches('/').splitn(2, '/');
+    let (name, value) = (path.next().unwrap_or(""), path.next().unwrap_or(""));
+    match (name, value) {
+        ("back" | "reload" | "stop" | "home" | "tabs" | "settings" | "new" | "new-private" | "done" | "zap" | "restore" | "expand" | "get-extensions", "") => name.into(),
+        ("select" | "close", id) if id.parse::<u32>().is_ok() => format!("{name} {id}"),
+        ("ext-remove", id) if !id.is_empty() => {
+            // The id was percent-encoded to travel in the path.
+            let decoded = form_urlencoded::parse(format!("i={id}").as_bytes()).next().map(|(_, v)| v.into_owned());
+            decoded.map_or_else(String::new, |id| format!("ext-remove {id}"))
+        }
+        ("engine", index) => {
+            if let Some(index) = index.parse().ok().filter(|i| *i < omnibox::SEARCH_ENGINES.len()) {
+                save_settings(dir, index, blocking, hide);
+            }
+            "settings".into()
+        }
+        ("blocking", on @ ("on" | "off")) => {
+            save_settings(dir, engine, on == "on", hide);
+            format!("blocking {on}")
+        }
+        ("hide", on @ ("on" | "off")) => {
+            save_settings(dir, engine, blocking, on == "on");
+            format!("hide {on}")
+        }
+        ("compact", on @ ("on" | "off")) => {
+            write_all_settings(dir, engine, blocking, hide, on == "on");
+            format!("compact {on}")
+        }
+        ("clear-history", "") => {
+            let _ = std::fs::remove_file(dir.join("history.json"));
+            "clear-history".into()
+        }
+        ("go", "") => {
+            let typed = url.query_pairs().find(|(key, _)| key == "q").map(|(_, v)| v.into_owned());
+            typed
+                .and_then(|text| omnibox::resolve(&text, omnibox::SEARCH_ENGINES[engine].1))
+                // Only web addresses: a typed file: or javascript: address goes nowhere.
+                .filter(|target| is_web(target.as_str()))
+                .map_or_else(String::new, |target| format!("load {target}"))
+        }
+        _ => String::new(),
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("volo-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn typed_text_becomes_a_load() {
+        let dir = profile("go");
+        assert_eq!(command(&dir, "https://volo.invalid/go?q=example.com"), "load https://example.com/");
+        assert_eq!(command(&dir, "https://volo.invalid/go?q=red%20apples"), "load https://duckduckgo.com/?q=red+apples");
+        assert_eq!(command(&dir, "https://volo.invalid/back"), "back");
+        assert_eq!(command(&dir, "https://volo.invalid/close/3"), "close 3");
+        assert_eq!(command(&dir, "https://volo.invalid/ext-remove/uBlock0%40raymondhill.net"), "ext-remove uBlock0@raymondhill.net");
+    }
+
+    #[test]
+    fn only_the_toolbar_host_and_web_targets_are_obeyed() {
+        let dir = profile("deny");
+        assert_eq!(command(&dir, "https://example.com/back"), "");
+        assert_eq!(command(&dir, "https://volo.invalid/go?q=file%3A%2F%2F%2Fetc%2Fhosts"), "");
+        assert_eq!(command(&dir, "https://volo.invalid/go?q=%20"), "");
+        assert_eq!(command(&dir, "https://volo.invalid/close/x"), "");
+    }
+
+    #[test]
+    fn settings_are_kept_and_used() {
+        let dir = profile("settings");
+        assert_eq!(settings(&dir), (0, true));
+        assert_eq!(command(&dir, "https://volo.invalid/engine/1"), "settings");
+        assert_eq!(command(&dir, "https://volo.invalid/blocking/off"), "blocking off");
+        assert_eq!(command(&dir, "https://volo.invalid/engine/99"), "settings");
+        assert_eq!(settings(&dir), (1, false));
+        assert_eq!(command(&dir, "https://volo.invalid/go?q=cats"), "load https://www.google.com/search?q=cats");
+    }
+
+    #[test]
+    fn lookups_are_hidden_unless_turned_off() {
+        let dir = profile("hide");
+        assert!(hides_lookups(&dir));
+        assert_eq!(command(&dir, "https://volo.invalid/hide/off"), "hide off");
+        command(&dir, "https://volo.invalid/engine/1");
+        assert!(!hides_lookups(&dir), "changing another setting must keep it");
+        write_private(&dir).unwrap();
+        let page = std::fs::read_to_string(dir.join("private.html")).unwrap();
+        assert!(page.contains("Turned off") && !page.contains("<!--NOTE-->"));
+    }
+
+    #[test]
+    fn the_error_page_names_the_setting_only_when_it_is_on() {
+        let dir = profile("error");
+        assert!(error_page(&dir).contains("Hide%20site%20lookups"));
+        command(&dir, "https://volo.invalid/hide/off");
+        assert!(!error_page(&dir).contains("Hide%20site%20lookups"));
+    }
+
+    #[test]
+    fn the_small_bar_setting_is_off_until_chosen_and_then_kept() {
+        let dir = profile("compact");
+        assert!(!keeps_bar_small(&dir));
+        assert_eq!(command(&dir, "https://volo.invalid/compact/on"), "compact on");
+        command(&dir, "https://volo.invalid/blocking/off");
+        assert!(keeps_bar_small(&dir), "changing another setting must keep it");
+    }
+
+    #[test]
+    fn store_pages_lead_to_the_firefox_add_on_site() {
+        fn to(a: &str) -> String { store_redirect(a).unwrap_or_default() }
+        let search = "https://addons.mozilla.org/android/search/?q=";
+        let id = "ddkjiahejlhfcafbddmgiahcphecmpfh";
+        assert_eq!(to(&format!("https://chromewebstore.google.com/detail/ublock-origin-lite/{id}?hl=en")), format!("{search}ublock+origin+lite"));
+        assert_eq!(to(&format!("https://chrome.google.com/webstore/detail/dark-reader/{id}")), format!("{search}dark+reader"));
+        assert_eq!(to(&format!("https://microsoftedge.microsoft.com/addons/detail/dark-reader/{id}")), format!("{search}dark+reader"));
+        assert_eq!(to("https://chromewebstore.google.com/search/ad%20block"), format!("{search}ad+block"));
+        assert_eq!(to(&format!("https://chromewebstore.google.com/detail/{id}")), ADDONS);
+        assert_eq!(to("https://chromewebstore.google.com/unsupported"), ADDONS);
+        assert_eq!(to("https://microsoftedge.microsoft.com/addons"), ADDONS);
+        assert_eq!(to("https://chrome.google.com/intl/en/about"), "");
+        assert_eq!(to("https://microsoftedge.microsoft.com/insider"), "");
+        assert_eq!(to("https://addons.mozilla.org/android/"), "");
+        assert_eq!(to("https://chromewebstore.google.com.evil.example/detail/x/y"), "");
+    }
+
+    #[test]
+    fn tabs_come_back_after_a_restart() {
+        let dir = profile("saved");
+        assert_eq!(saved_tabs(&dir), "[]");
+        save_tabs(&dir, r#"[{"url":"https://a.example/","active":true},{"url":"file:///x/start.html"}]"#);
+        let back: serde_json::Value = serde_json::from_str(&saved_tabs(&dir)).unwrap();
+        assert_eq!(back[0]["url"], "https://a.example/");
+        assert_eq!(back[0]["active"], true);
+        assert_eq!(back[1]["url"], "");
+        save_tabs(&dir, "{broken");
+        assert_eq!(saved_tabs(&dir), "[]");
+    }
+
+    #[test]
+    fn a_tab_title_cannot_break_out_of_the_page() {
+        let dir = profile("tabs");
+        write_tabs(&dir, r#"[{"id":1,"title":"</script><b>x","url":"https://a.example/","active":true}]"#).unwrap();
+        let html = std::fs::read_to_string(dir.join("tabs.html")).unwrap();
+        assert!(!html.contains("</script><b>x"));
+    }
+
+    #[test]
+    fn start_page_shows_history_and_trackers() {
+        let dir = profile("start");
+        visited(&dir, "https://a.example/");
+        visited(&dir, "https://b.example/");
+        visited(&dir, "https://a.example/");
+        visited(&dir, "file:///not-kept");
+        assert_eq!(history(&dir), ["https://a.example/", "https://b.example/"]);
+        tracker_blocked(&dir);
+        tracker_blocked(&dir);
+        let url = write_start(&dir).unwrap();
+        assert!(url.ends_with("/start.html"));
+        let html = std::fs::read_to_string(dir.join("start.html")).unwrap();
+        assert!(html.contains("\"blocked\":2") && html.contains("--accent"));
+        assert!(!html.contains("/*DATA*/null") && !html.contains("/*THEME*/"));
+    }
+
+    #[test]
+    fn the_artwork_is_in_the_theme() {
+        let css = theme();
+        assert!(css.contains("--mascot:url(\"data:image/svg+xml"));
+        assert!(css.contains("--scene:url(\"data:image/svg+xml"));
+    }
+
+    #[test]
+    fn the_first_css_rule_is_the_colours() {
+        // A stray "*/" inside a comment once swallowed the whole colour rule.
+        let mut css = theme();
+        while let Some(from) = css.find("/*") {
+            let to = from + css[from..].find("*/").unwrap() + 2;
+            css.replace_range(from..to, "");
+        }
+        assert!(css.trim_start().starts_with(":root {"), "{}", &css.trim_start()[..80]);
+    }
+
+    #[test]
+    fn start_page_hides_its_address() {
+        assert_eq!(bar_state("file:///start.html", false, false, 1, "Start", "x"), "url=&back=0&loading=0&tabs=1&title=&icon=");
+        assert_eq!(bar_state("https://a.example/", true, true, 2, "A b", ""), "url=https%3A%2F%2Fa.example%2F&back=1&loading=1&tabs=2&title=A+b&icon=");
+    }
+}

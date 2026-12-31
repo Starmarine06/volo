@@ -1,0 +1,7 @@
+<resources>
+    <style name="Volo" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowSplashScreenBackground">@color/paper</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/mascot_splash</item>
+    </style>
+</resources>

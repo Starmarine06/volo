@@ -1,0 +1,6 @@
+.note { padding:0 10px; }
+.note h2 { display:flex; align-items:center; justify-content:center; gap:10px; font-size:24px; margin:8px 0 30px; color:#f4ecf7; }
+.note h2 svg { width:30px; height:30px; fill:none; stroke:#ff9d85; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.note div { margin-bottom:22px; }
+.note h3 { margin:0 0 6px; font-size:16px; color:#ff9d85; }
+.note p { margin:0; font-size:14px; line-height:1.55; color:#d9cbe0; }
