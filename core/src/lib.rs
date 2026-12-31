@@ -280,7 +280,7 @@ pub fn command(dir: &Path, address: &str) -> String {
     let mut path = url.path().trim_start_matches('/').splitn(2, '/');
     let (name, value) = (path.next().unwrap_or(""), path.next().unwrap_or(""));
     match (name, value) {
-        ("back" | "reload" | "stop" | "home" | "tabs" | "settings" | "new" | "new-private" | "done" | "zap" | "restore" | "expand" | "get-extensions", "") => name.into(),
+        ("back" | "reload" | "stop" | "home" | "tabs" | "settings" | "new" | "new-private" | "done" | "zap" | "restore" | "expand" | "get-extensions" | "privacy-policy", "") => name.into(),
         ("find-open" | "find-next" | "find-prev" | "find-close" | "share" | "save" | "open-file" | "ext-file" | "print", "") => name.into(),
         ("page", "") => {
             let number = url.query_pairs().find(|(key, _)| key == "n").and_then(|(_, v)| v.parse().ok());
@@ -376,6 +376,7 @@ mod tests {
         assert_eq!(run("find"), "");
         assert_eq!(run("find-next"), "find-next");
         assert_eq!(run("open-file"), "open-file");
+        assert_eq!(run("privacy-policy"), "privacy-policy");
         assert!(bar_state("file:///x/opened/a.pdf#page=2", false, false, 1, "a.pdf", "").contains("title=a.pdf"));
         assert!(bar_state("file:///x/start.html", false, false, 1, "Start", "").contains("title=&"));
     }
