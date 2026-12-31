@@ -972,7 +972,7 @@ public final class MainActivity extends Activity {
         Tab tab = newTab(false);
         tab.url = url;
         tab.pending = true;
-        show(tab);
+        leavePage(() -> show(tab)); // the tab being left keeps a picture for its card
     }
 
     /** Copies a PDF in, because permission to read the original ends with this run. */
