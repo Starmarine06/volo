@@ -7,6 +7,10 @@ $target = @{ 'arm64-v8a' = 'aarch64-linux-android'; 'x86_64' = 'x86_64-linux-and
 $sdk = "$env:LOCALAPPDATA\Android\Sdk"
 $linker = "$sdk\ndk\30.0.16248370\toolchains\llvm\prebuilt\windows-x86_64\bin\${target}26-clang.cmd"
 Set-Item "env:CARGO_TARGET_$($target.ToUpper().Replace('-', '_'))_LINKER" $linker
+# Keep the Rust symbols and a build ID so Play can read crash reports. Gradle strips the copy that ships.
+Set-Item "env:CARGO_TARGET_$($target.ToUpper().Replace('-', '_'))_RUSTFLAGS" '-C link-arg=-Wl,--build-id=sha1'
+$env:CARGO_PROFILE_RELEASE_STRIP = 'false'
+$env:CARGO_PROFILE_RELEASE_DEBUG = 'line-tables-only'
 
 cargo build --release --manifest-path "$PSScriptRoot\..\core\Cargo.toml" --target $target -j 4
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
