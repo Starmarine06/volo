@@ -3,20 +3,34 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>/*THEME*/
 body { padding:16px 16px 40px; }
+h1 { font-size:26px; color:var(--accent-text); margin:18px 4px 6px; }
+header p { margin:0 4px; color:var(--dim); line-height:1.5; }
 h2 { font-size:13px; letter-spacing:.1em; text-transform:uppercase; color:var(--accent-text); margin:22px 4px 10px; }
-.list { background:var(--card); border-radius:14px; box-shadow:3px 3px 0 var(--edge); }
+.list { background:var(--card); border-radius:14px; box-shadow:var(--lift); }
 .list > * { display:flex; align-items:center; gap:12px; min-height:52px; padding:0 16px; color:inherit; text-decoration:none; border-bottom:1px solid var(--line); }
 .list > *:last-child { border-bottom:0; }
 .list span { flex:1; }
 .list em { font-style:normal; font-weight:700; color:var(--accent-text); }
 .done { display:block; margin-top:26px; text-align:center; padding:14px; border-radius:999px; background:var(--accent); color:#fff; font-weight:700; text-decoration:none; }
-</style></head><body>
+</style><script>
+if (location.search) document.documentElement.classList.add("in");
+addEventListener("click", event => {
+  const link = event.target.closest("a[href]");
+  if (!link || !/\/(done|setup-done|select\/\d+)$/.test(link.href)) return;
+  event.preventDefault();
+  document.documentElement.classList.add("out");
+  setTimeout(() => { location.href = link.href; }, 120);
+});
+</script>
+</head><body>
+<header id="hello" hidden><h1>Set up Volo</h1><p>Pick how you want it. You can change all of this later in Settings.</p></header>
 <h2>This page</h2><div class="list" id="page"></div>
 <h2>Search engine</h2><div class="list" id="engines"></div>
 <h2>Address bar</h2><div class="list" id="view"></div>
 <h2>Privacy</h2><div class="list" id="privacy"></div>
 <h2>Extensions</h2><div class="list" id="extensions"></div>
-<a class="done" href="https://volo.invalid/done">Done</a>
+<div class="list" id="help" style="margin-top:22px"></div>
+<a class="done" id="done" href="https://volo.invalid/done">Done</a>
 <script>
 const DATA = /*DATA*/null;
 const has = flag => location.hash.slice(1).split(",").includes(flag); // set by the app
@@ -40,6 +54,7 @@ if (DATA.web) {
 row("page", "Open a PDF from this phone", "open-file");
 DATA.engines.forEach((name, i) => row("engines", name, "engine/" + i, i === DATA.engine ? "✓" : ""));
 row("view", "Keep it small until tapped", "compact/" + (DATA.compact ? "off" : "on"), DATA.compact ? "On" : "Off");
+if (!DATA.ios) row("privacy", "Private tabs go through Tor", "tor/" + (DATA.tor ? "off" : "on"), DATA.tor ? "On" : "Off");
 if (!DATA.ios) row("privacy", "Hide site lookups from your provider", "hide/" + (DATA.hide ? "off" : "on"), DATA.hide ? "On" : "Off");
 row("privacy", "Block trackers", "blocking/" + (DATA.blocking ? "off" : "on"), DATA.blocking ? "On" : "Off");
 row("privacy", "Clear history", "clear-history");
@@ -48,4 +63,16 @@ if (DATA.ios && !has("ext")) for (const id of ["extensions"]) { const list = doc
 for (const ext of DATA.extensions) row("extensions", ext.name, "ext-remove/" + encodeURIComponent(ext.id), "Remove");
 if (DATA.ios) row("extensions", "Add from a file", "ext-file");
 row("extensions", "Get extensions", "get-extensions");
+row("help", "Show me around", "tour");
+// First launch: only the choices.
+if (DATA.setup) {
+  document.title = "Set up Volo";
+  document.getElementById("help").hidden = true;
+  for (const id of ["page", "extensions"]) { const list = document.getElementById(id); list.previousElementSibling.hidden = list.hidden = true; }
+  for (const link of document.querySelectorAll('a[href$="/clear-history"], a[href$="/privacy-policy"]')) link.remove();
+  document.getElementById("hello").hidden = false;
+  const done = document.getElementById("done");
+  done.textContent = "Start browsing";
+  done.href = "https://volo.invalid/setup-done";
+}
 </script></body></html>

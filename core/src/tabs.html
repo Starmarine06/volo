@@ -30,7 +30,17 @@ body.secret #find, body.secret .foot > a, body.secret .seg { background:#35294a;
 .seg { display:flex; padding:4px; border-radius:999px; background:var(--card); box-shadow:var(--soft); }
 .seg button { border:0; background:none; color:inherit; min-width:92px; height:44px; border-radius:999px; font:700 14px system-ui,sans-serif; }
 .seg button.on { background:var(--accent); color:#fff; }
-</style></head><body>
+</style><script>
+if (location.search) document.documentElement.classList.add("in");
+addEventListener("click", event => {
+  const link = event.target.closest("a[href]");
+  if (!link || !/\/(done|setup-done|select\/\d+)$/.test(link.href)) return;
+  event.preventDefault();
+  document.documentElement.classList.add("out");
+  setTimeout(() => { location.href = link.href; }, 120);
+});
+</script>
+</head><body>
 <input id="find" type="search" placeholder="Search tabs" autocomplete="off" aria-label="Search tabs">
 <div class="grid" id="grid"></div>
 <div id="empty"><!--NOTE--></div>

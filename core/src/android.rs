@@ -52,6 +52,13 @@ pub extern "system" fn Java_io_github_starmarine06_volo_MainActivity_tabsPage(mu
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_starmarine06_volo_MainActivity_tourPage(mut env: JNIEnv, _: JClass, dir: JString) -> jstring {
+    let dir = PathBuf::from(text(&mut env, &dir));
+    let page = crate::write_tour(&dir).unwrap_or_else(|_| "about:blank".into());
+    reply(&mut env, &page)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_starmarine06_volo_MainActivity_settingsPage(mut env: JNIEnv, _: JClass, dir: JString, extensions: JString, url: JString) -> jstring {
     let dir = PathBuf::from(text(&mut env, &dir));
     let extensions = text(&mut env, &extensions);
@@ -96,6 +103,31 @@ pub extern "system" fn Java_io_github_starmarine06_volo_MainActivity_savedTabs(m
 pub extern "system" fn Java_io_github_starmarine06_volo_MainActivity_storeRedirect(mut env: JNIEnv, _: JClass, address: JString) -> jstring {
     let address = text(&mut env, &address);
     reply(&mut env, &crate::store_redirect(&address).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_starmarine06_volo_MainActivity_needsSetup(mut env: JNIEnv, _: JClass, dir: JString) -> jboolean {
+    crate::needs_setup(&PathBuf::from(text(&mut env, &dir))) as jboolean
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_starmarine06_volo_MainActivity_usesTor(mut env: JNIEnv, _: JClass, dir: JString) -> jboolean {
+    crate::uses_tor(&PathBuf::from(text(&mut env, &dir))) as jboolean
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_starmarine06_volo_MainActivity_torStart(mut env: JNIEnv, _: JClass, dir: JString) -> jint {
+    crate::tor::start(&PathBuf::from(text(&mut env, &dir))) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_starmarine06_volo_MainActivity_torState(_: JNIEnv, _: JClass) -> jint {
+    crate::tor::state() as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_starmarine06_volo_MainActivity_forAnotherApp(mut env: JNIEnv, _: JClass, address: JString) -> jboolean {
+    crate::for_another_app(&text(&mut env, &address)) as jboolean
 }
 
 #[unsafe(no_mangle)]

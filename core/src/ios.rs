@@ -8,6 +8,7 @@ fn dispatch(name: &str, dir: &Path, a: &str, b: &str) -> String {
     match name {
         "start" => page(crate::write_start(dir)),
         "bar" => page(crate::write_bar(dir)),
+        "tour" => page(crate::write_tour(dir)),
         "private" => page(crate::write_private(dir)),
         "tabs" => page(crate::write_tabs(dir, a)),
         "settings" => page(crate::write_settings(dir, a, b)),
@@ -29,6 +30,7 @@ fn dispatch(name: &str, dir: &Path, a: &str, b: &str) -> String {
         }
         "blocking" => crate::settings(dir).1.to_string(),
         "compact" => crate::keeps_bar_small(dir).to_string(),
+        "needsSetup" => crate::needs_setup(dir).to_string(),
         "visited" => {
             crate::visited(dir, a);
             String::new()

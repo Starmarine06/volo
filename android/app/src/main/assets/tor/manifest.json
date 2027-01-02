@@ -1,0 +1,8 @@
+{
+  "manifest_version": 2,
+  "name": "Volo Tor for private tabs",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "tor@volo" } },
+  "background": { "scripts": ["route.js"] },
+  "permissions": ["<all_urls>", "proxy", "privacy", "nativeMessaging", "geckoViewAddons"]
+}

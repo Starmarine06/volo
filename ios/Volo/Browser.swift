@@ -42,6 +42,8 @@ final class Browser: UIViewController {
 
     private let holder = UIView() // the page, or the tab screen and settings
     var holderBottom: NSLayoutConstraint!
+    private var barTall: NSLayoutConstraint!, barFull: NSLayoutConstraint!
+    private var typing = false, typedOver = 0
     var bar: WKWebView!
     var panel: WKWebView!
     var splash: UIView?
@@ -65,6 +67,8 @@ final class Browser: UIViewController {
         }
         let safe = view.safeAreaLayoutGuide
         holderBottom = holder.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -barHeight)
+        barTall = bar.heightAnchor.constraint(equalToConstant: barHeight)
+        barFull = bar.topAnchor.constraint(equalTo: safe.topAnchor)
         NSLayoutConstraint.activate([
             holder.topAnchor.constraint(equalTo: safe.topAnchor),
             holder.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
@@ -73,7 +77,7 @@ final class Browser: UIViewController {
             bar.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
-            bar.heightAnchor.constraint(equalToConstant: barHeight),
+            barTall,
         ])
         showSplash()
         load(Core.call("bar"), in: bar)
@@ -83,8 +87,11 @@ final class Browser: UIViewController {
             Extensions.shared.loadSaved()
             offerStoreButton()
         }
+        // Asked before the tabs are restored: that saves them, and saved tabs mean an old user.
+        let setup = Core.call("needsSetup") == "true"
         restoreTabs()
         dropUnusedFiles()
+        if setup { showTour() }
         runDemo()
     }
 
@@ -230,13 +237,17 @@ final class Browser: UIViewController {
     }
 
     func put(_ web: UIView) {
-        holder.subviews.forEach { $0.removeFromSuperview() }
         web.frame = holder.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        holder.addSubview(web)
+        // One screen dissolves into the next.
+        UIView.transition(with: holder, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+            self.holder.subviews.forEach { $0.removeFromSuperview() }
+            self.holder.addSubview(web)
+        }
     }
 
     func show(_ tab: Tab) {
+        setTyping(false)
         current = tab
         panelOpen = false
         let web = wake(tab)
@@ -299,13 +310,19 @@ final class Browser: UIViewController {
         showPanel(Core.call("tabs", Core.json(cards)), bar: false)
     }
 
+    func showTour() {
+        view.endEditing(true)
+        showPanel(Core.call("tour"), bar: false) // the slides have the screen to themselves
+    }
+
     func showSettings() {
         var extensions = "[]", flags: [String] = []
         if #available(iOS 18.4, *) {
             extensions = Core.json(Extensions.shared.list)
             flags.append("ext")
         }
-        showPanel(Core.call("settings", extensions, current.url) + "#" + flags.joined(separator: ","), bar: true)
+        showPanel(Core.call("settings", extensions, current.url) + "#" + flags.joined(separator: ","),
+                  bar: Core.call("needsSetup") != "true") // setup has the screen to itself
     }
 
     // MARK: - The bar
@@ -315,16 +332,38 @@ final class Browser: UIViewController {
         holderBottom.constant = visible ? -(barSmall ? stripHeight : barHeight) : 0
     }
 
+    /// While an address is typed the bar's page has the whole screen, its box in the middle.
+    func setTyping(_ on: Bool) {
+        if on == typing { return }
+        typing = on
+        // One of the two at a time, so they never ask for different heights.
+        if on { barTall.isActive = false; barFull.isActive = true }
+        else { barFull.isActive = false; barTall.isActive = true; typedOver += 1; bar.endEditing(true) }
+        showState()
+    }
+
     func setBarSmall(_ small: Bool) {
-        if small == barSmall { return }
+        if small == barSmall || (small && typing) { return }
         barSmall = small
         barChanged = Date()
-        if !bar.isHidden { holderBottom.constant = -(small ? stripHeight : barHeight) }
-        UIView.animate(withDuration: 0.22) {
-            self.bar.transform = small ? CGAffineTransform(translationX: 0, y: barHeight - stripHeight) : .identity
+        showState()
+        // The bar page answers "slide" once it has switched. This is in case it never does.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.slideBar() }
+    }
+
+    /// Moves the bar to where its state says, if it is not there already.
+    func slideBar() {
+        let target = barSmall ? CGAffineTransform(translationX: 0, y: barHeight - stripHeight) : .identity
+        if bar.transform == target { return }
+        barChanged = Date()
+        if !bar.isHidden { holderBottom.constant = -(barSmall ? stripHeight : barHeight) }
+        // The same length and curve as bar.html.
+        let slide = UIViewPropertyAnimator(duration: 0.25, controlPoint1: CGPoint(x: 0.2, y: 0),
+                                           controlPoint2: CGPoint(x: 0, y: 1)) {
+            self.bar.transform = target
             self.view.layoutIfNeeded()
         }
-        showState()
+        slide.startAnimation()
     }
 
     func showState() {
@@ -336,6 +375,7 @@ final class Browser: UIViewController {
         ] as [String: Any]))
         if tab.secret { state += "&private=1" }
         if barSmall { state += "&small=1" }
+        state += "&over=\(typedOver)"
         state += "&native=1" // the system draws its own search box
         // The core percent-encodes everything, so the state is safe inside the quotes.
         bar.evaluateJavaScript("location.replace('#\(state)')")
@@ -353,7 +393,10 @@ final class Browser: UIViewController {
             if panelOpen { show(current) } else { current.web?.goBack() }
         case "reload": dropReader(current); show(current); current.web?.reload()
         case "stop": current.web?.stopLoading()
+        case "tour": showTour()
+        case "typing": setTyping(value == "on")
         case "expand": setBarSmall(false)
+        case "slide": slideBar()
         case "home": show(current); load(firstPage(current), in: wake(current))
         case "load": show(current); load(value, in: wake(current))
         case "tabs": leavePage { self.showTabs() }

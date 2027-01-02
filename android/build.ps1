@@ -7,6 +7,9 @@ $target = @{ 'arm64-v8a' = 'aarch64-linux-android'; 'x86_64' = 'x86_64-linux-and
 $sdk = "$env:LOCALAPPDATA\Android\Sdk"
 $linker = "$sdk\ndk\30.0.16248370\toolchains\llvm\prebuilt\windows-x86_64\bin\${target}26-clang.cmd"
 Set-Item "env:CARGO_TARGET_$($target.ToUpper().Replace('-', '_'))_LINKER" $linker
+# Tor brings C code (SQLite and the TLS library), which needs the same compiler.
+Set-Item "env:CC_$($target.Replace('-', '_'))" $linker
+Set-Item "env:AR_$($target.Replace('-', '_'))" "$(Split-Path $linker)\llvm-ar.exe"
 # Keep the Rust symbols and a build ID so Play can read crash reports. Gradle strips the copy that ships.
 Set-Item "env:CARGO_TARGET_$($target.ToUpper().Replace('-', '_'))_RUSTFLAGS" '-C link-arg=-Wl,--build-id=sha1'
 $env:CARGO_PROFILE_RELEASE_STRIP = 'false'

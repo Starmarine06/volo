@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Welcome to Volo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<style>/*THEME*/
+html, body { height:100%; overflow:hidden; -moz-user-select:none; -webkit-user-select:none; user-select:none; }
+body { display:flex; flex-direction:column; }
+#skip { align-self:flex-end; padding:14px 20px; color:var(--dim); font-weight:700; }
+#slides { flex:1; min-height:0; display:flex; overflow-x:auto; overflow-y:hidden; scroll-snap-type:x mandatory; scrollbar-width:none; }
+#slides::-webkit-scrollbar { display:none; }
+section { flex:0 0 100%; scroll-snap-align:center; scroll-snap-stop:always; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; padding:0 28px; text-align:center; overflow:hidden; }
+h1 { font-size:28px; line-height:1.15; color:var(--accent-text); }
+p { color:var(--dim); line-height:1.55; max-width:340px; }
+.stage { position:relative; flex:none; width:230px; height:min(280px, 40vh); border-radius:28px; background:var(--card); box-shadow:var(--soft); overflow:hidden; }
+.stage.open { background:none; box-shadow:none; }
+.line { height:10px; margin:0 20px 14px; border-radius:6px; background:var(--line); }
+.line.short { margin-right:80px; }
+.pill { position:absolute; left:16px; right:16px; bottom:16px; height:42px; border-radius:999px; background:var(--field); border:1px solid var(--line); box-shadow:var(--soft); display:grid; place-items:center; font-size:12px; color:var(--dim); }
+.big { width:120px; height:120px; margin:0 auto; position:absolute; left:55px; top:calc(50% - 60px); }
+.tile { position:absolute; width:90px; height:112px; border-radius:16px; background:var(--field); border:1px solid var(--line); box-shadow:var(--soft); padding-top:16px; }
+.tile .line { margin:0 12px 10px; height:8px; }
+.tile.a { left:20px; top:24px; } .tile.b { right:20px; top:24px; } .tile.c { left:20px; top:150px; }
+.tile.secret { right:20px; top:150px; background:#35294a; border-color:#4a3b61; color:#ff9d85; display:grid; place-items:center; padding:0; font-size:12px; font-weight:700; }
+.ad { margin:0 20px 14px; height:64px; border-radius:12px; background:var(--accent); color:#fff; display:grid; place-items:center; font-weight:800; overflow:hidden; }
+.tap { position:absolute; width:34px; height:34px; border-radius:50%; border:3px solid var(--ink); opacity:0; left:130px; top:74px; }
+.chip { position:absolute; left:18px; right:18px; height:44px; border-radius:14px; background:var(--field); border:1px solid var(--line); display:flex; align-items:center; gap:10px; padding:0 14px; font-size:13px; font-weight:700; }
+.chip i { width:10px; height:10px; border-radius:50%; background:var(--accent); }
+footer { flex:none; display:flex; flex-direction:column; align-items:center; gap:18px; padding:16px 20px 26px; }
+#dots { display:flex; gap:8px; }
+#dots i { width:8px; height:8px; border-radius:999px; background:var(--line); transition:width .25s ease, background-color .25s ease; }
+#dots i.on { width:24px; background:var(--accent); }
+#next { width:100%; max-width:340px; padding:15px; border-radius:999px; background:var(--accent); color:#fff; font-weight:700; }
+
+/* Each slide plays when it comes into view, and its little demonstration then repeats. */
+@media (prefers-reduced-motion: no-preference) {
+  section > * { opacity:0; transform:translateY(18px); transition:opacity .35s ease, transform .45s cubic-bezier(.2,0,0,1); }
+  section.on > * { opacity:1; transform:none; }
+  section.on > h1 { transition-delay:.08s; } section.on > p { transition-delay:.16s; }
+  .on .big { animation:pop .7s cubic-bezier(.3,1.5,.5,1) both, float 3s ease-in-out .7s infinite; }
+  .on .scroll { animation:scroll 4.5s ease-in-out infinite; }
+  .on .pill { animation:shrink 4.5s ease-in-out infinite; }
+  .on .tile { animation:pop .5s cubic-bezier(.3,1.4,.5,1) both; }
+  .on .tile.b { animation-delay:.12s; } .on .tile.c { animation-delay:.24s; } .on .tile.secret { animation:slide .6s cubic-bezier(.2,0,0,1) .6s both; }
+  .on .ad { animation:vanish 3.6s ease-in-out infinite; }
+  .on .tap { animation:tap 3.6s ease-out infinite; }
+  .on .chip { animation:slide .5s cubic-bezier(.2,0,0,1) both; }
+  .on .chip:nth-child(2) { animation-delay:.15s; } .on .chip:nth-child(3) { animation-delay:.3s; } .on .chip:nth-child(4) { animation-delay:.45s; }
+}
+@keyframes pop { from { opacity:0; transform:scale(.6); } }
+@keyframes float { 50% { transform:translateY(-10px); } }
+@keyframes slide { from { opacity:0; transform:translateX(60px); } }
+@keyframes scroll { 0%, 15% { transform:none; } 50%, 70% { transform:translateY(-90px); } 100% { transform:none; } }
+@keyframes shrink { 0%, 15% { transform:none; } 40%, 70% { transform:translateY(22px) scale(.62, .55); } 90%, 100% { transform:none; } }
+@keyframes tap { 0%, 25% { opacity:0; transform:scale(1.6); } 35% { opacity:.7; transform:scale(1); } 45%, 100% { opacity:0; transform:scale(.7); } }
+@keyframes vanish { 0%, 38% { height:64px; opacity:1; margin-bottom:14px; } 52%, 90% { height:0; opacity:0; margin-bottom:0; } 100% { height:64px; opacity:1; margin-bottom:14px; } }
+</style></head><body>
+<button id="skip" type="button">Skip</button>
+<main id="slides">
+  <section>
+    <div class="stage open"><span class="mascot big"></span></div>
+    <h1>Welcome to Volo</h1>
+    <p id="hello">A quick look around, then you pick how you want it.</p>
+  </section>
+  <section>
+    <div class="stage"><div class="scroll" style="padding-top:20px">
+      <div class="line"></div><div class="line"></div><div class="line short"></div><div class="line"></div><div class="line"></div><div class="line short"></div>
+      <div class="line"></div><div class="line"></div><div class="line short"></div><div class="line"></div><div class="line"></div><div class="line short"></div>
+    </div><div class="pill">Search or type an address</div></div>
+    <h1>Everything starts at the bottom</h1>
+    <p>Tap the bar to search or type an address. It tucks away while you scroll, and one tap brings it back. Beside it: back, new tab, your tabs and Settings.</p>
+  </section>
+  <section>
+    <div class="stage">
+      <div class="tile a"><div class="line"></div><div class="line"></div><div class="line short" style="margin-right:36px"></div></div>
+      <div class="tile b"><div class="line"></div><div class="line"></div><div class="line short" style="margin-right:36px"></div></div>
+      <div class="tile c"><div class="line"></div><div class="line"></div><div class="line short" style="margin-right:36px"></div></div>
+      <div class="tile secret">Private</div>
+    </div>
+    <h1>Tabs, and private ones</h1>
+    <p>The numbered button shows your tabs. They're still there next time. <span id="secret"></span></p>
+  </section>
+  <section>
+    <div class="stage" style="padding-top:20px">
+      <div class="line"></div><div class="ad">ANNOYING BANNER</div><div class="line"></div><div class="line"></div><div class="line short"></div><div class="line"></div>
+      <span class="tap"></span>
+    </div>
+    <h1>Tap away what annoys you</h1>
+    <p>In Settings, choose "Remove something from this page" and tap it. It stays gone on that site until you put it back.</p>
+  </section>
+  <section>
+    <div class="stage" id="chips"></div>
+    <h1>More in Settings</h1>
+    <p id="more"></p>
+  </section>
+</main>
+<footer><div id="dots"></div><button id="next" type="button">Next</button></footer>
+<script>
+const DATA = /*DATA*/null;
+const $ = id => document.getElementById(id);
+if (!DATA.fresh) $("hello").textContent = "A quick look around.";
+$("secret").textContent = DATA.ios
+  ? "Private tabs leave no history or cookies on this phone."
+  : "Private tabs leave nothing on the phone and go through Tor, which is slower but hides you from sites and your provider.";
+$("more").textContent = DATA.ios
+  ? "Change any of this later. Settings also opens PDFs, searches a page and shares it."
+  : "Add Firefox extensions, open PDFs, search a page and share it. Change any of your choices later.";
+["Trackers blocked", "Read PDFs", "Find in page", DATA.ios ? "Share a page" : "Extensions"].forEach((text, i) => {
+  const chip = Object.assign(document.createElement("div"), {className: "chip"});
+  chip.style.top = (22 + i * 58) + "px";
+  chip.append(document.createElement("i"), text);
+  $("chips").append(chip);
+});
+const slides = [...document.querySelectorAll("section")], box = $("slides");
+for (const _ of slides) $("dots").append(document.createElement("i"));
+let at = -1;
+function seen() {
+  const now = Math.round(box.scrollLeft / box.clientWidth);
+  if (now === at) return;
+  at = now;
+  slides.forEach((s, i) => s.classList.toggle("on", i === at));
+  [...$("dots").children].forEach((d, i) => d.classList.toggle("on", i === at));
+  $("next").textContent = at === slides.length - 1 ? (DATA.fresh ? "Set it up" : "Done") : "Next";
+}
+const finish = () => { location.href = "https://volo.invalid/tour-done"; };
+box.addEventListener("scroll", seen, { passive:true });
+$("next").addEventListener("click", () => {
+  if (at === slides.length - 1) finish();
+  else box.scrollTo({ left:(at + 1) * box.clientWidth, behavior:"smooth" });
+});
+$("skip").addEventListener("click", finish);
+requestAnimationFrame(seen);
+</script></body></html>

@@ -1,12 +1,27 @@
 /* Volo's smooth look, shared by the start page and the bottom bar. The line marked ART below is
    replaced by the mascot and the waves taken from the desktop start page. */
 :root { color-scheme: light dark; --bg:#ece2d0; --card:#fffaf2; --field:#ffffff; --ink:#3b2a1a; --dim:#7b6a5a;
-  --accent:#e0553a; --accent-text:#c4492f; --line:#dccbb0; --edge:#d9b08a; --soft:0 8px 24px rgba(59,42,26,.12); }
+  --accent:#e0553a; --accent-text:#c4492f; --line:#dccbb0; --edge:#d9b08a; --soft:0 1px 2px rgba(59,42,26,.06), 0 6px 20px rgba(59,42,26,.08);
+  --lift:0 1px 2px rgba(59,42,26,.07), 0 3px 12px rgba(59,42,26,.06); }
 @media (prefers-color-scheme: dark) { :root { --bg:#1f1528; --card:#372a44; --field:#44365a; --ink:#fff0d8; --dim:#d9c3b2;
-  --accent:#ff7a5c; --accent-text:#ff9a7e; --line:#6e5a80; --edge:#120a1c; --soft:0 8px 24px rgba(0,0,0,.35); } }
+  --accent:#ff7a5c; --accent-text:#ff9a7e; --line:#6e5a80; --edge:#120a1c; --soft:0 1px 2px rgba(0,0,0,.25), 0 6px 20px rgba(0,0,0,.25); --lift:0 1px 2px rgba(0,0,0,.25), 0 3px 12px rgba(0,0,0,.2); } }
 /*ART*/
 * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
 body { background:var(--bg); color:var(--ink); font:16px/1.4 system-ui, sans-serif; }
 button, input { font:inherit; color:inherit; border:0; background:none; }
 [hidden] { display:none !important; }
+/* Every tap answers at once, even though what it does may take a moment. */
+a, button { transition:transform .12s ease, opacity .12s ease, background-color .12s ease; }
+a:active, button:active { transform:scale(.95); opacity:.75; }
+.list a:active { transform:none; opacity:1; background:var(--line); }
+/* Screens rise in when opened ("in") and fade before they are left ("out"). Not the fixed foot's
+   position: moving it would make it jump. */
+@keyframes rise { from { opacity:0; transform:translateY(16px); } }
+@keyframes appear { from { opacity:0; } }
+@media (prefers-reduced-motion: no-preference) {
+  html.in body > :not(.foot):not(script) { animation:rise .26s cubic-bezier(.2,0,0,1) backwards; }
+  html.in body > .foot { animation:appear .2s ease backwards; }
+  body > * { transition:opacity .12s ease; }
+  html.out body > * { opacity:0; }
+}
 .mascot { display:block; flex:none; background:var(--mascot) center / contain no-repeat; }

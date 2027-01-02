@@ -36,7 +36,10 @@ jobs:
         run: cargo test --manifest-path core/Cargo.toml --locked -- --skip omnibox::tests::addresses # that one is about Windows paths
       - name: Core library
         run: |
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_HOME/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          bin="$ANDROID_HOME/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang"
+          # Tor brings C code (SQLite and the TLS library), which needs the same compiler.
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang" AR_aarch64_linux_android="$bin/llvm-ar"
           cargo build --release --locked --manifest-path core/Cargo.toml --target aarch64-linux-android
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           cp core/target/aarch64-linux-android/release/libvolo.so android/app/src/main/jniLibs/arm64-v8a/
