@@ -1,6 +1,7 @@
 package io.github.starmarine06.volo;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ContentValues;
@@ -28,6 +29,7 @@ import android.util.Base64;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.Toast;
@@ -57,6 +59,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -78,6 +81,12 @@ public final class MainActivity extends Activity {
     private static native void saveTabs(String dir, String tabs);
     private static native String savedTabs(String dir);
     private static native String storeRedirect(String address);
+    private static native boolean forAnotherApp(String address);
+    private static native boolean usesTor(String dir);
+    private static native boolean needsSetup(String dir);
+    private static native String tourPage(String dir);
+    private static native int torStart(String dir);
+    private static native int torState();
     private static native String privatePage(String dir);
     private static native boolean hidesLookups(String dir);
     private static native boolean keepsBarSmall(String dir);
@@ -117,6 +126,7 @@ public final class MainActivity extends Activity {
     private boolean findOpen; // the bar is a search box
     private String hits = ""; // "3/17", while searching
     private static final int PICK_FILE = 1;
+    private boolean fullscreen; // a video or game has the whole screen
     private boolean compact; // setting: the bar stays small until tapped
     private static final int BAR = 72, STRIP = 30; // heights of the bar's two states, in dp
     private long barChanged;
@@ -130,6 +140,7 @@ public final class MainActivity extends Activity {
         dir = getFilesDir().getAbsolutePath();
         if (runtime == null) runtime = GeckoRuntime.create(getApplicationContext(),
                 new GeckoRuntimeSettings.Builder()
+                        .configFilePath(engineConfig())
                         // Lets addons.mozilla.org offer its "Add to Firefox" button.
                         .extensionsWebAPIEnabled(true)
                         .contentBlocking(new ContentBlocking.Settings.Builder()
@@ -149,11 +160,20 @@ public final class MainActivity extends Activity {
                     for (Tab tab : tabs) listen(tab);
                 });
 
+        tor = usesTor(dir);
+        installTor();
         watchPages(bar);
         watchPages(panel);
+        reviveOwnPages();
         bar.open(runtime);
         setContentView(withSplash(layout()));
         bar.setContentDelegate(new GeckoSession.ContentDelegate() {
+            @Override
+            public void onCrash(GeckoSession s) { reviveBar(); }
+
+            @Override
+            public void onKill(GeckoSession s) { reviveBar(); }
+
             @Override
             public void onFirstContentfulPaint(GeckoSession s) {
                 // A restored website may be slow to arrive: do not keep the splash up for it.
@@ -163,15 +183,50 @@ public final class MainActivity extends Activity {
         barUrl = barPage(dir);
         bar.loadUri(barUrl);
         clearReader();
+        Prompts.forget(new File(getCacheDir(), "uploads"));
+        // Asked before the tabs are restored: that saves them, and saved tabs mean an old user.
+        boolean setup = needsSetup(dir);
         restoreTabs();
         dropUnusedFiles();
         if (state == null) open(getIntent());
+        if (setup) showTour();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         open(intent);
+    }
+
+    // Android takes back the memory of pages it is short for, and a page's process can crash. Either
+    // way the session is closed and stays blank until it is opened and loaded again.
+    private void reviveBar() {
+        bar.open(runtime);
+        bar.loadUri(barUrl);
+        setTyping(false); // whatever was being typed went with the page
+        // The view keeps showing the dead page's blank surface until it is given the session again.
+        toolbar.post(this::attachBar);
+        showState();
+    }
+
+    private void reviveOwnPages() {
+        panel.setContentDelegate(new GeckoSession.ContentDelegate() {
+            @Override
+            public void onCrash(GeckoSession s) { if (panelOpen) show(current); }
+
+            @Override
+            public void onKill(GeckoSession s) { if (panelOpen) show(current); }
+        });
+    }
+
+    private void revive(Tab tab) {
+        if (!tabs.contains(tab)) return;
+        tab.pending = true;
+        tab.port = null;
+        if (tab != current || panelOpen) return; // it loads when it is next shown
+        load(tab);
+        if (tab.reader == null) showInPage(tab.session);
+        tab.session.setActive(true);
     }
 
     // Encrypted name lookups with no fallback to the provider's, and HTTPS pages only.
@@ -218,12 +273,22 @@ public final class MainActivity extends Activity {
     // The small state is a slim strip with the icon and title. The bar slides over a page that keeps
     // its size (resizing the engine's view flashes), and Gecko is told how much of it is covered.
     private void setBarSmall(boolean small) {
-        if (small == barSmall || (small && findOpen)) return;
+        if (small == barSmall || (small && (findOpen || typing))) return;
         barSmall = small;
         barChanged = System.currentTimeMillis();
-        toolbar.animate().translationY(small ? dp(BAR - STRIP) : 0).setDuration(220)
-                .setUpdateListener(a -> page.setVerticalClipping(-Math.round(toolbar.getTranslationY())));
         showState();
+        // The bar page answers "slide" once it has switched. This is in case it never does.
+        toolbar.postDelayed(slide, 600);
+    }
+
+    private final Runnable slide = this::slideBar;
+
+    private void slideBar() {
+        toolbar.removeCallbacks(slide);
+        barChanged = System.currentTimeMillis();
+        toolbar.animate().translationY(barSmall ? dp(BAR - STRIP) : 0).setDuration(250)
+                .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f)) // the curve bar.html uses
+                .setUpdateListener(a -> page.setVerticalClipping(-Math.round(toolbar.getTranslationY())));
     }
 
     // The tab screen has no bar, so there its page gets the whole height.
@@ -236,14 +301,49 @@ public final class MainActivity extends Activity {
         page.setVerticalClipping(visible ? -Math.round(toolbar.getTranslationY()) : 0);
     }
 
+    // While an address is typed the bar's page has the whole screen, its box in the middle.
+    private boolean typing;
+    private int typedOver; // tells the bar's page that the app ended it
+
+    private void setTyping(boolean on) {
+        if (on == typing) return;
+        typing = on;
+        toolbar.getLayoutParams().height = on ? FrameLayout.LayoutParams.MATCH_PARENT : dp(BAR);
+        toolbar.requestLayout();
+        if (!on) {
+            typedOver++;
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(toolbar.getWindowToken(), 0);
+        }
+        showState();
+    }
+
     private void showInPage(GeckoSession session) {
         page.releaseSession();
         page.setSession(session);
         // Swapping the page's surface can leave the bar over it unpainted (black): attach it afresh.
-        toolbar.post(() -> {
-            toolbar.releaseSession();
-            toolbar.setSession(bar);
-        });
+        toolbar.post(this::attachBar);
+    }
+
+    private void attachBar() {
+        toolbar.releaseSession();
+        toolbar.setSession(bar);
+    }
+
+    // The same happens on the way back from another app.
+    private boolean left;
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        left = true;
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused || !left) return;
+        left = false;
+        toolbar.post(this::attachBar);
     }
 
     private String firstPage(Tab tab) { return tab.secret ? privatePage(dir) : startPage(dir); }
@@ -276,6 +376,106 @@ public final class MainActivity extends Activity {
         return root;
     }
 
+    // ---- Tor ----
+
+    private static final String TOR = "tor@volo";
+    private boolean tor; // setting: private tabs go through Tor
+    private WebExtension.Port router; // the extension that sends them there
+    private boolean routed; // it has confirmed the current setting
+    private Tab held; // a private tab waiting for that, and where it was going
+    private String heldAddress;
+
+    // Two engine settings GeckoView only takes from a file: never fall back from a proxy to a bare
+    // connection, and let .onion names reach Tor.
+    private String engineConfig() {
+        File file = new File(dir, "engine.yaml");
+        try (OutputStream out = new FileOutputStream(file)) {
+            out.write(("prefs:\n  network.proxy.failover_direct: false\n"
+                    + "  network.proxy.allow_bypass: false\n"
+                    + "  network.dns.blockDotOnion: false\n").getBytes("UTF-8"));
+        } catch (IOException error) {
+            throw new IllegalStateException(error); // our own folder must be writable
+        }
+        return file.getPath();
+    }
+
+    private void installTor() {
+        runtime.getWebExtensionController().ensureBuiltIn("resource://android/assets/tor/", TOR)
+                .accept(extension -> {
+                    runtime.getWebExtensionController().setAllowedInPrivateBrowsing(extension, true);
+                    extension.setMessageDelegate(new WebExtension.MessageDelegate() {
+                        @Override
+                        public void onConnect(WebExtension.Port port) {
+                            router = port;
+                            port.setDelegate(new WebExtension.PortDelegate() {
+                                @Override
+                                public void onPortMessage(Object message, WebExtension.Port from) {
+                                    if (message instanceof JSONObject) heard((JSONObject) message);
+                                }
+
+                                @Override
+                                public void onDisconnect(WebExtension.Port gone) {
+                                    if (router != gone) return;
+                                    router = null;
+                                    routed = false;
+                                }
+                            });
+                        }
+                    }, "volo");
+                }, error -> Log.w("Volo", "Tor routing could not start", error));
+    }
+
+    private void heard(JSONObject message) {
+        if (message.optBoolean("ready")) {
+            route();
+            return;
+        }
+        // Armed means the setting as it is now; with Tor on that includes a real port.
+        routed = message.optBoolean("armed") == tor && (!tor || message.optInt("port") > 0);
+        if (routed && held != null) {
+            Tab tab = held;
+            held = null;
+            if (tabs.contains(tab)) tab.session.loadUri(heldAddress);
+        }
+    }
+
+    /** Tells the router the setting. Tor itself starts when the first private tab does. */
+    private void route() {
+        if (router == null) return;
+        boolean wanted = false;
+        for (Tab tab : tabs) wanted |= tab.secret;
+        int port = tor && wanted ? torStart(dir) : 0;
+        routed = false;
+        try {
+            router.postMessage(new JSONObject().put("on", tor).put("port", port)
+                    .put("guard", tor && wanted));
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    // A private page is not fetched until the router has confirmed where it will go.
+    private boolean holdForTor(Tab tab, String address) {
+        if (!tab.secret || !tor || routed || !address.startsWith("http")) return false;
+        held = tab;
+        heldAddress = address;
+        route();
+        return true;
+    }
+
+    private void announceTor() {
+        if (torState() == 1) return;
+        Toast.makeText(this, "Connecting to Tor. The first page can take a minute.", Toast.LENGTH_LONG).show();
+        page.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (torState() == 1) {
+                    Toast.makeText(MainActivity.this, "Tor is connected", Toast.LENGTH_SHORT).show();
+                } else page.postDelayed(this, 1000);
+            }
+        }, 1000);
+    }
+
     // ---- Tabs ----
 
     /** Adds a tab. With open false the session is left for Gecko to open (a link's new window). */
@@ -291,6 +491,10 @@ public final class MainActivity extends Activity {
         watch(tab);
         listen(tab);
         tabs.add(tab);
+        if (secret && tor) {
+            route();
+            announceTor();
+        }
         if (open) {
             tab.session.open(runtime);
             tab.session.loadUri(firstPage(tab));
@@ -348,8 +552,34 @@ public final class MainActivity extends Activity {
         saveTabs(dir, list.toString());
     }
 
+    // The page takes the whole screen, with no bar and no system bars.
+    private void setFullscreen(boolean on) {
+        if (on == fullscreen) return;
+        fullscreen = on;
+        showBar(!on);
+        android.view.Window window = getWindow();
+        if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController bars = window.getInsetsController();
+            bars.setSystemBarsBehavior(
+                    android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            if (on) bars.hide(WindowInsets.Type.systemBars());
+            else bars.show(WindowInsets.Type.systemBars());
+        } else {
+            window.getDecorView().setSystemUiVisibility(on ? View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : 0);
+        }
+        showState();
+    }
+
     private void show(Tab tab) {
+        if (fullscreen) {
+            current.session.exitFullScreen();
+            setFullscreen(false);
+        }
         if (findOpen) closeFind();
+        setTyping(false);
         if (tab.pending) load(tab);
         if (current != null) shown(current).setActive(false);
         current = tab;
@@ -364,6 +594,8 @@ public final class MainActivity extends Activity {
 
     private void close(Tab tab) {
         tabs.remove(tab);
+        if (tab == held) held = null;
+        if (tab.secret) route();
         if (tab == current) current = null;
         page.releaseSession();
         dropReader(tab);
@@ -381,6 +613,12 @@ public final class MainActivity extends Activity {
 
     private void watch(Tab tab) {
         tab.session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
+            @Override
+            public GeckoResult<AllowOrDeny> onLoadRequest(GeckoSession s, LoadRequest request) {
+                if (openElsewhere(tab, request) || holdForTor(tab, request.uri)) return GeckoResult.deny();
+                return null;
+            }
+
             @Override
             public void onCanGoBack(GeckoSession s, boolean value) {
                 tab.back = value;
@@ -426,7 +664,21 @@ public final class MainActivity extends Activity {
                 return GeckoResult.fromValue(opened.session);
             }
         });
+        Prompts prompts = new Prompts(this, () -> tab == current && !panelOpen);
+        tab.session.setPromptDelegate(prompts);
+        tab.session.setPermissionDelegate(prompts);
         tab.session.setContentDelegate(new GeckoSession.ContentDelegate() {
+            @Override
+            public void onFullScreen(GeckoSession s, boolean on) {
+                if (tab == current) setFullscreen(on);
+            }
+
+            @Override
+            public void onCrash(GeckoSession s) { revive(tab); }
+
+            @Override
+            public void onKill(GeckoSession s) { revive(tab); }
+
             @Override
             public void onFirstContentfulPaint(GeckoSession s) {
                 if (tab == current) hideSplash();
@@ -492,6 +744,104 @@ public final class MainActivity extends Activity {
                 }
             }
         };
+    }
+
+    // ---- Links for other apps ----
+
+    /** Hands a phone number, a place and the like to the app for it. True: the page must not load it. */
+    private boolean openElsewhere(Tab tab, GeckoSession.NavigationDelegate.LoadRequest request) {
+        // A page may not start another app on its own: it takes a tap, or the redirect after one.
+        boolean asked = request.hasUserGesture || request.isRedirect;
+        if (forAnotherApp(request.uri)) {
+            if (!asked || tab != current) return true;
+            if (tab.secret) askToLeave(() -> handOver(request.uri), () -> {});
+            else handOver(request.uri);
+            return true;
+        }
+        // A tapped link to another site opens in that site's app if there is one, as in other browsers.
+        if (Build.VERSION.SDK_INT < 30 || !request.hasUserGesture || tab != current
+                || !request.uri.startsWith("http") || host(request.uri).equals(host(tab.url))) {
+            return false;
+        }
+        if (tab.secret) {
+            if (!hasOwnApp(request.uri)) return false;
+            askToLeave(() -> openInApp(request.uri), () -> tab.session.loadUri(request.uri));
+            return true;
+        }
+        return openInApp(request.uri);
+    }
+
+    private boolean openInApp(String address) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address))
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER));
+            return true;
+        } catch (ActivityNotFoundException noApp) {
+            return false;
+        }
+    }
+
+    /** Whether an app that is not a browser offers to show this address. */
+    private boolean hasOwnApp(String address) {
+        List<String> browsers = new ArrayList<>();
+        for (android.content.pm.ResolveInfo found : viewers("https://volo.invalid/")) {
+            browsers.add(found.activityInfo.packageName);
+        }
+        for (android.content.pm.ResolveInfo found : viewers(address)) {
+            if (!browsers.contains(found.activityInfo.packageName)) return true;
+        }
+        return false;
+    }
+
+    private List<android.content.pm.ResolveInfo> viewers(String address) {
+        return getPackageManager().queryIntentActivities(
+                new Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE), 0);
+    }
+
+    // The other app keeps its own history, so a private tab asks first.
+    private void askToLeave(Runnable open, Runnable stay) {
+        boolean[] done = {false};
+        new AlertDialog.Builder(this)
+                .setTitle("Open in another app?")
+                .setMessage("That app is not private: it may remember this link.")
+                .setPositiveButton("Open app", (d, w) -> {
+                    done[0] = true;
+                    open.run();
+                })
+                .setNegativeButton("Stay here", null)
+                .setOnDismissListener(d -> {
+                    if (!done[0]) stay.run();
+                })
+                .show();
+    }
+
+    private void handOver(String address) {
+        Intent intent;
+        try {
+            intent = address.startsWith("intent:") ? Intent.parseUri(address, Intent.URI_INTENT_SCHEME)
+                    : new Intent(Intent.ACTION_VIEW, Uri.parse(address));
+        } catch (URISyntaxException broken) {
+            failed("Could not open that link", broken);
+            return;
+        }
+        // The page wrote this. It may only reach what apps offer to the web, and none of our files.
+        String scheme = intent.getData() == null ? "" : intent.getData().getScheme();
+        if ("file".equals(scheme) || "content".equals(scheme)) return;
+        intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        intent.setComponent(null);
+        intent.setSelector(null);
+        intent.setClipData(null);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException noApp) {
+            String web = intent.getStringExtra("browser_fallback_url");
+            if (web != null && web.startsWith("http")) current.session.loadUri(web);
+            else if (intent.getPackage() != null) {
+                handOver("market://details?id=" + Uri.encode(intent.getPackage()));
+            } else failed("No app on this phone can open that link", noApp);
+        }
     }
 
     /** Gives the element remover in this tab a line to the app. */
@@ -571,12 +921,15 @@ public final class MainActivity extends Activity {
                         .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"), PICK_FILE);
                 break;
             case "reload": dropReader(current); show(current); current.session.reload(); break;
+            case "tour": showTour(); break;
+            case "typing": setTyping(value.equals("on")); break;
             case "expand": setBarSmall(false); break;
+            case "slide": slideBar(); break;
             case "stop": current.session.stop(); break;
             case "home": show(current); current.session.loadUri(firstPage(current)); break;
             case "load": show(current); current.session.loadUri(value); break;
-            case "tabs": leavePage(this::showTabs); break;
-            case "settings": showSettings(); break;
+            case "tabs": leavePage(() -> showTabs(true)); break;
+            case "settings": showSettings(true); break;
             case "new": leavePage(() -> show(newTab(true))); break;
             case "new-private": show(newTab(true, true)); break;
             case "done": show(current); break;
@@ -589,7 +942,7 @@ public final class MainActivity extends Activity {
                 Tab tab = find(value);
                 if (tab != null) {
                     close(tab);
-                    showTabs();
+                    showTabs(false);
                 }
                 break;
             }
@@ -599,6 +952,11 @@ public final class MainActivity extends Activity {
                 break;
             case "hide":
                 hideLookups(value.equals("on"));
+                showSettings();
+                break;
+            case "tor":
+                tor = value.equals("on");
+                route();
                 showSettings();
                 break;
             case "compact":
@@ -670,7 +1028,8 @@ public final class MainActivity extends Activity {
         return "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP);
     }
 
-    private void showTabs() {
+    /** With "entering" the page plays its entrance; without, it only redraws. */
+    private void showTabs(boolean entering) {
         JSONArray list = new JSONArray();
         try {
             for (Tab tab : tabs) {
@@ -684,27 +1043,35 @@ public final class MainActivity extends Activity {
             throw new IllegalStateException(impossible);
         }
         showBar(false); // the tab screen has its own buttons
-        showPanel(tabsPage(dir, list.toString()));
+        showPanel(tabsPage(dir, list.toString()) + (entering ? "?in" : ""));
     }
 
-    private void showSettings() {
+    private void showTour() {
+        showBar(false); // the slides have the screen to themselves
+        showPanel(tourPage(dir));
+    }
+
+    private void showSettings() { showSettings(false); }
+
+    private void showSettings(boolean entering) {
         runtime.getWebExtensionController().list().accept(extensions -> {
             JSONArray list = new JSONArray();
             try {
                 for (WebExtension e : extensions) {
-                    if (!ZAPPER.equals(e.id)) list.put(new JSONObject().put("id", e.id).put("name", e.metaData.name));
+                    if (!ZAPPER.equals(e.id) && !TOR.equals(e.id)) list.put(new JSONObject().put("id", e.id).put("name", e.metaData.name));
                 }
             } catch (JSONException impossible) {
                 throw new IllegalStateException(impossible);
             }
-            showPanel(settingsPage(dir, list.toString(), current.url));
+            if (needsSetup(dir)) showBar(false); // setup has the screen to itself
+            showPanel(settingsPage(dir, list.toString(), current.url) + (entering ? "?in" : ""));
         });
     }
 
     private void remove(String id) {
         runtime.getWebExtensionController().list().accept(extensions -> {
             for (WebExtension e : extensions) {
-                if (e.id.equals(id) && !ZAPPER.equals(id)) {
+                if (e.id.equals(id) && !ZAPPER.equals(id) && !TOR.equals(id)) {
                     runtime.getWebExtensionController().uninstall(e).accept(done -> showSettings());
                 }
             }
@@ -1021,25 +1388,33 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
+        if (request == Prompts.PICK_UPLOAD) Prompts.filesPicked(result, data);
         if (request == PICK_FILE && result == RESULT_OK && data != null && data.getData() != null) {
             openDocument(data.getData());
         }
     }
 
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        if (request == Prompts.ASK_ANDROID) Prompts.androidAnswered(results);
+    }
+
     // ---- Back ----
 
     private void goBack() {
-        if (findOpen) closeFind();
+        if (fullscreen) current.session.exitFullScreen();
+        else if (typing) setTyping(false);
+        else if (findOpen) closeFind();
         else if (panelOpen) show(current);
         else current.session.goBack();
     }
 
     private void showState() {
         boolean canGoBack = panelOpen || current.back;
-        takeBack(canGoBack || findOpen);
+        takeBack(canGoBack || findOpen || fullscreen || typing);
         if (barUrl == null) return;
         String state = barState(current.url, canGoBack, current.loading, tabs.size(), current.title, current.icon)
-                + (current.secret ? "&private=1" : "") + (barSmall ? "&small=1" : "")
+                + (current.secret ? "&private=1" : "") + (barSmall ? "&small=1" : "") + "&over=" + typedOver
                 + (findOpen ? "&find=1&hits=" + Uri.encode(hits) : "");
         // Replacing keeps the bar from piling up a history entry, icon and all, for every change.
         bar.load(new GeckoSession.Loader().uri(barUrl + "#" + state).flags(GeckoSession.LOAD_FLAGS_REPLACE_HISTORY));
@@ -1059,7 +1434,7 @@ public final class MainActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (findOpen || panelOpen || current.back) goBack();
+        if (fullscreen || typing || findOpen || panelOpen || current.back) goBack();
         else super.onBackPressed();
     }
 

@@ -21,16 +21,19 @@ svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; s
 #letter { display:grid; place-items:center; background:var(--accent); color:#fff; font:800 11px/1 system-ui,sans-serif; font-style:normal; }
 #q { text-align:left; text-overflow:ellipsis; min-width:0; }
 /* The two states. The app slides this view down over the screen edge for the small one, so
-   everything hangs from the top. */
-body { align-items:flex-start; padding-top:10px; transition:padding .22s ease, gap .22s ease; }
-.round { overflow:hidden; min-width:0; transition:width .22s ease, height .22s ease, opacity .18s ease, transform .22s ease; }
-.pill { justify-content:center; transition:height .22s ease, background-color .22s ease, border-color .22s ease, box-shadow .22s ease; }
-#q { flex:1 1 auto; field-sizing:content; transition:flex-grow .22s ease, font-size .22s ease; }
-#icon, #letter { transition:width .22s ease, height .22s ease, font-size .22s ease; }
-.round { margin-top:2px; }
-body.small { gap:0; padding-top:2px; }
-body.small .round { margin-top:0; width:0; height:26px; opacity:0; transform:scale(.5); pointer-events:none; }
-body.small .pill { height:26px; background:transparent; border-color:transparent; box-shadow:none; }
+   everything hangs from the top. Only transform and opacity are animated: anything that re-lays
+   the page out on every frame stutters. The pill's looks are on ::before so they can fade while
+   its box changes size in one step. */
+body { align-items:flex-start; padding-top:10px; }
+.round { margin-top:2px; transition:opacity .18s ease, transform .25s cubic-bezier(.2,0,0,1); }
+.pill { justify-content:center; position:relative; z-index:0; background:none; border-color:transparent; box-shadow:none; }
+.pill::before { content:""; position:absolute; z-index:-1; inset:-2px; border-radius:999px; background:var(--field);
+  border:1px solid var(--line); box-shadow:var(--soft); transition:opacity .18s ease, transform .25s cubic-bezier(.2,0,0,1); }
+#q { flex:1 1 auto; field-sizing:content; }
+body.small .round { opacity:0; transform:translateY(-21px) scale(.5); pointer-events:none; }
+/* Full width: the margins take back the room of the faded buttons. */
+body.small .pill { height:26px; margin:-8px -150px 0 -50px; }
+body.small .pill::before { inset:6px 148px -20px 48px; opacity:0; transform:translateY(-21px) scale(.9); }
 body.small #icon, body.small #letter { width:14px; height:14px; font-size:9px; }
 body.small #q { flex-grow:0; font-size:12px; pointer-events:none; }
 body.secret.small .pill { color:#f4ecf7; }
@@ -39,12 +42,29 @@ body.finding #finder { display:flex; flex:1; min-width:0; align-items:center; ga
 #finder .pill { gap:6px; }
 #f { text-align:left; min-width:0; }
 #hits { flex:none; font-size:13px; opacity:.6; }
+/* Typing: the app gives the bar the whole screen, and the box sits large in the middle of it with
+   everything typed shown in full underneath. */
+#full, #cancel { display:none; }
+body.typing { flex-direction:column; align-items:stretch; justify-content:center; gap:16px; padding:20px; }
+body.typing > .round { display:none; }
+body.typing .pill::before { border:2px solid var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  body.typing .pill, body.typing #full, body.typing #cancel { animation:rise .22s cubic-bezier(.2,0,0,1) backwards; }
+}
+body.typing .pill { flex:none; height:68px; margin:0; padding:0 20px; }
+body.typing #icon, body.typing #letter { display:none; }
+body.typing #q { font-size:22px; }
+body.typing #full { display:block; max-height:35vh; overflow-y:auto; overflow-wrap:anywhere; text-align:center; font-size:18px; line-height:1.45; color:var(--ink); }
+body.typing #cancel { display:block; align-self:center; padding:12px 28px; border-radius:999px; background:var(--card); box-shadow:var(--soft); color:var(--accent-text); font-size:16px; font-weight:700; }
+body.secret.typing #full { color:#f4ecf7; }
 </style></head><body>
 <button class="round" id="back" aria-label="Back" disabled><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
 <form class="pill" id="form" action="#">
   <img id="icon" alt="" hidden><i id="letter" aria-hidden="true" hidden></i>
   <input id="q" placeholder="Search" enterkeyhint="go" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Address">
 </form>
+<div id="full" aria-live="off"></div>
+<button id="cancel" type="button">Cancel</button>
 <button class="round" id="new" aria-label="New tab"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
 <button class="round" id="tabs" aria-label="Tabs"><b id="count">1</b></button>
 <button class="round" id="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
@@ -61,7 +81,7 @@ body.finding #finder { display:flex; flex:1; min-width:0; align-items:center; ga
 const $ = id => document.getElementById(id);
 // The core sees these addresses, acts, and cancels the load. ".invalid" can never be a real site.
 const send = command => { location.href = "https://volo.invalid/" + command; };
-let url = "", title = "";
+let url = "", title = "", ended = "0";
 const short = u => u.replace(/^https?:\/\/(www\.|m\.)?/, "").split("/")[0];
 function show() {
   const state = new URLSearchParams(location.hash.slice(1));
@@ -69,7 +89,6 @@ function show() {
   title = state.get("title") || short(url);
   const secret = state.get("private") === "1";
   document.body.classList.toggle("secret", secret);
-  document.body.classList.toggle("small", state.get("small") === "1");
   $("q").placeholder = secret ? "Private search" : "Search";
   loading = state.get("loading") === "1";
   $("back").disabled = state.get("back") !== "1";
@@ -83,17 +102,69 @@ function show() {
   document.body.classList.toggle("finding", finding);
   if (!finding) $("f").value = "";
   $("hits").textContent = finding && $("f").value ? (state.get("hits") || "") : "";
+  // The app ended typing itself (back, or a page opened).
+  const over = state.get("over") || "0";
+  if (over !== ended) {
+    ended = over;
+    if (document.body.classList.contains("typing")) { document.body.classList.remove("typing"); $("q").blur(); }
+  }
   if (document.activeElement !== $("q")) $("q").value = title;
   // Where field-sizing is missing, this keeps the small strip's title centred.
   $("q").size = Math.max(1, Math.min(28, (title || $("q").placeholder).length));
+  resize(state.get("small") === "1");
+}
+// Switches between the two states, then plays the icon and title from where they were to where
+// they are now. Same length and curve as the app's slide of this whole view.
+function resize(small) {
+  if (document.body.classList.contains("small") === small) return;
+  const parts = [$("icon"), $("letter"), $("q")].filter(e => !e.hidden);
+  const measure = e => ({ box: e.getBoundingClientRect(), size: parseFloat(getComputedStyle(e)[e.id === "q" ? "fontSize" : "width"]) });
+  const from = parts.map(measure);
+  parts.forEach(e => e.getAnimations().forEach(a => a.cancel()));
+  document.body.classList.toggle("small", small);
+  // The app slides this view when it hears this, so the slide never runs ahead of what is in it.
+  send("slide");
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  parts.forEach((e, i) => {
+    const a = from[i], b = measure(e);
+    const x = a.box.left - b.box.left;
+    const y = a.box.top + a.box.height / 2 - b.box.top - b.box.height / 2;
+    e.animate([
+      { transformOrigin:"left center", transform:`translate(${x}px, ${y}px) scale(${a.size / b.size})` },
+      { transformOrigin:"left center", transform:"none" },
+    ], { duration:250, easing:"cubic-bezier(.2,0,0,1)" });
+  });
 }
 addEventListener("hashchange", show);
-$("q").addEventListener("focus", () => { $("q").value = url; $("q").select(); });
-$("q").addEventListener("blur", () => { $("q").value = title; });
+const mirror = () => { $("full").textContent = $("q").value.length > 24 ? $("q").value : ""; };
+$("q").addEventListener("input", mirror);
+$("q").addEventListener("focus", () => {
+  $("q").value = url;
+  $("q").select();
+  mirror();
+  document.body.classList.add("typing");
+  send("typing/on");
+});
+let going = false;
+$("q").addEventListener("blur", () => {
+  $("q").value = title;
+  // Already over when the app said so, and a search being sent must not be replaced by this.
+  if (!document.body.classList.contains("typing") || going) return;
+  document.body.classList.remove("typing");
+  send("typing/off");
+});
+// Touching the text or the space around it keeps the keyboard up; Cancel closes it.
+addEventListener("pointerdown", event => {
+  if (document.body.classList.contains("typing") && !["q", "cancel"].includes(event.target.id)) event.preventDefault();
+});
+$("cancel").addEventListener("click", () => $("q").blur());
 $("form").addEventListener("submit", event => {
   event.preventDefault();
   const typed = $("q").value;
+  going = true;
   $("q").blur();
+  going = false;
+  // The app ends the typing screen when it acts on this.
   send("go?q=" + encodeURIComponent(typed));
 });
 $("back").addEventListener("click", () => send("back"));

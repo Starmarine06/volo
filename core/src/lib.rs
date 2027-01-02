@@ -6,6 +6,8 @@
 mod omnibox;
 
 mod reader;
+#[cfg(not(target_os = "ios"))] // Arti stays out of the iOS app
+pub mod tor;
 pub use reader::write_reader;
 
 use std::path::Path;
@@ -23,6 +25,7 @@ const PRIVATE: &str = include_str!("private.html");
 const NOTE: &str = include_str!("private_note.html");
 const NOTE_STYLE: &str = include_str!("private_note.css");
 const SETTINGS: &str = include_str!("settings.html");
+const TOUR: &str = include_str!("tour.html");
 const HISTORY_LIMIT: usize = 100;
 /// iOS runs on Apple's WebKit, which cannot do everything GeckoView can: the pages hide what it lacks.
 const IOS: bool = cfg!(target_os = "ios");
@@ -55,6 +58,13 @@ fn is_web(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
+/// Whether a link is for another app: a phone number, mail address, place, store page and so on.
+pub fn for_another_app(address: &str) -> bool {
+    const OURS: &[&str] = &["http", "https", "file", "about", "data", "blob", "javascript", "resource",
+        "moz-extension", "view-source", "content", "ws", "wss"];
+    Url::parse(address).is_ok_and(|url| !OURS.contains(&url.scheme()))
+}
+
 /// The chosen search engine (an index into the desktop's list) and whether trackers are blocked.
 pub fn settings(dir: &Path) -> (usize, bool) {
     let saved = saved_settings(dir);
@@ -79,9 +89,37 @@ fn save_settings(dir: &Path, engine: usize, blocking: bool, hide: bool) {
     write_all_settings(dir, engine, blocking, hide, keeps_bar_small(dir));
 }
 
+/// Whether private tabs go through Tor. Android only for now.
+pub fn uses_tor(dir: &Path) -> bool {
+    !IOS && saved_settings(dir)["tor"].as_bool().unwrap_or(true)
+}
+
 fn write_all_settings(dir: &Path, engine: usize, blocking: bool, hide: bool, compact: bool) {
-    let all = json!({"engine": engine, "blocking": blocking, "hide": hide, "compact": compact});
+    let mut all = saved_settings(dir);
+    all["engine"] = engine.into();
+    all["blocking"] = blocking.into();
+    all["hide"] = hide.into();
+    all["compact"] = compact.into();
+    write_settings_file(dir, &all);
+}
+
+fn write_settings_file(dir: &Path, all: &serde_json::Value) {
     let _ = std::fs::write(dir.join("settings.json"), all.to_string());
+}
+
+/// Whether the first-launch setup is still to be done. Someone who already had tabs before setup
+/// existed is not asked. The answer is written down, so tabs saved during setup cannot skip it.
+pub fn needs_setup(dir: &Path) -> bool {
+    let mut all = saved_settings(dir);
+    match all["setup"].as_bool() {
+        Some(done) => !done,
+        None => {
+            let old = dir.join("tabs.json").exists();
+            all["setup"] = old.into();
+            write_settings_file(dir, &all);
+            !old
+        }
+    }
 }
 
 /// Keeps the open tabs for the next launch. Written beside the old file and renamed over it, so a
@@ -120,6 +158,8 @@ pub fn hides_lookups(dir: &Path) -> bool {
 fn with_note(dir: &Path, template: &str) -> String {
     let lookups = if IOS {
         "Your provider can read the names of the sites you visit."
+    } else if uses_tor(dir) && template == PRIVATE {
+        "Sent through Tor: sites do not see your address, and your provider does not see which sites you visit. It is slower, and some sites refuse Tor. This is not the Tor Browser: sites can still recognise your phone by its details."
     } else if hides_lookups(dir) {
         "Sent encrypted to Cloudflare, so your provider cannot read or change them. You can turn this off in Settings."
     } else {
@@ -127,7 +167,11 @@ fn with_note(dir: &Path, template: &str) -> String {
     };
     template
         .replacen("/*NOTESTYLE*/", NOTE_STYLE, 1)
-        .replacen("<!--NOTE-->", &NOTE.replace("{{LOOKUPS}}", lookups), 1)
+        .replacen("<!--NOTE-->", &NOTE.replace("{{LOOKUPS}}", lookups).replace("{{WATCHERS}}", if uses_tor(dir) {
+            "With Tor on, your provider, network or employer can see that you use Tor, not which sites you visit. Sites still know you if you sign in."
+        } else {
+            "Your internet provider, your network and your employer can still see which servers you connect to. Only a VPN or Tor hides that."
+        }), 1)
 }
 
 /// What a tab shows when a page cannot be loaded, as a data: address.
@@ -138,11 +182,16 @@ pub fn error_page(dir: &Path) -> String {
     } else {
         ""
     };
+    let tor = if uses_tor(dir) {
+        "<p>In a private tab, Tor may still be connecting, or this network blocks it. Try again in a minute.</p>"
+    } else {
+        ""
+    };
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Page not loaded</title>\
          <body style='margin:0;padding:64px 28px;background:#ece2d0;color:#3b2a1a;font:15px/1.55 system-ui,sans-serif'>\
          <h1 style='font-size:22px;color:#c4492f'>This page did not load</h1>\
-         <p>Check the address and your connection, then reload.</p>{hint}"
+         <p>Check the address and your connection, then reload.</p>{hint}{tor}"
     );
     let encoded: String = form_urlencoded::byte_serialize(html.as_bytes()).collect();
     format!("data:text/html;charset=utf-8,{}", encoded.replace('+', "%20"))
@@ -235,8 +284,14 @@ pub fn write_settings(dir: &Path, extensions: &str, url: &str) -> std::io::Resul
     let extensions: serde_json::Value = serde_json::from_str(extensions)?;
     let (engine, blocking) = settings(dir);
     let engines: Vec<&str> = omnibox::SEARCH_ENGINES.iter().map(|(name, _)| *name).collect();
-    let data = json!({"engine": engine, "engines": engines, "blocking": blocking, "hide": hides_lookups(dir), "compact": keeps_bar_small(dir), "web": is_document(url), "extensions": extensions, "ios": IOS});
+    let data = json!({"engine": engine, "engines": engines, "blocking": blocking, "hide": hides_lookups(dir), "compact": keeps_bar_small(dir), "tor": uses_tor(dir), "setup": saved_settings(dir)["setup"] == false, "web": is_document(url), "extensions": extensions, "ios": IOS});
     write_data_page(dir, "settings.html", SETTINGS, &data)
+}
+
+/// The slides that show a new user around, before setup. Also reachable from Settings.
+pub fn write_tour(dir: &Path) -> std::io::Result<String> {
+    let data = json!({"ios": IOS, "fresh": saved_settings(dir)["setup"] == false});
+    write_data_page(dir, "tour.html", TOUR, &data)
 }
 
 pub fn write_bar(dir: &Path) -> std::io::Result<String> {
@@ -280,7 +335,7 @@ pub fn command(dir: &Path, address: &str) -> String {
     let mut path = url.path().trim_start_matches('/').splitn(2, '/');
     let (name, value) = (path.next().unwrap_or(""), path.next().unwrap_or(""));
     match (name, value) {
-        ("back" | "reload" | "stop" | "home" | "tabs" | "settings" | "new" | "new-private" | "done" | "zap" | "restore" | "expand" | "get-extensions" | "privacy-policy", "") => name.into(),
+        ("back" | "reload" | "stop" | "home" | "tabs" | "settings" | "new" | "new-private" | "done" | "zap" | "restore" | "expand" | "slide" | "get-extensions" | "privacy-policy", "") => name.into(),
         ("find-open" | "find-next" | "find-prev" | "find-close" | "share" | "save" | "open-file" | "ext-file" | "print", "") => name.into(),
         ("page", "") => {
             let number = url.query_pairs().find(|(key, _)| key == "n").and_then(|(_, v)| v.parse().ok());
@@ -314,9 +369,25 @@ pub fn command(dir: &Path, address: &str) -> String {
             save_settings(dir, engine, blocking, on == "on");
             format!("hide {on}")
         }
+        ("tor", on @ ("on" | "off")) => {
+            let mut all = saved_settings(dir);
+            all["tor"] = (on == "on").into();
+            write_settings_file(dir, &all);
+            format!("tor {on}")
+        }
         ("compact", on @ ("on" | "off")) => {
             write_all_settings(dir, engine, blocking, hide, on == "on");
             format!("compact {on}")
+        }
+        ("typing", "on" | "off") => format!("typing {value}"),
+        ("tour", "") => "tour".into(),
+        // A new user goes on to setup, anyone else back to their page.
+        ("tour-done", "") => (if saved_settings(dir)["setup"] == false { "settings" } else { "done" }).into(),
+        ("setup-done", "") => {
+            let mut all = saved_settings(dir);
+            all["setup"] = true.into();
+            write_settings_file(dir, &all);
+            "done".into()
         }
         ("clear-history", "") => {
             let _ = std::fs::remove_file(dir.join("history.json"));
@@ -327,7 +398,7 @@ pub fn command(dir: &Path, address: &str) -> String {
                 .and_then(|text| omnibox::resolve(&text, omnibox::SEARCH_ENGINES[engine].1))
                 // Only web addresses: a typed file: or javascript: address goes nowhere.
                 .filter(|target| is_web(target.as_str()))
-                .map_or_else(String::new, |target| format!("load {target}"))
+                .map_or_else(|| "typing off".into(), |target| format!("load {target}"))
         }
         _ => String::new(),
     }
@@ -350,6 +421,55 @@ mod tests {
     }
 
     #[test]
+    fn tor_for_private_tabs_is_on_until_turned_off_and_stays_off() {
+        let dir = profile("tor");
+        assert!(super::uses_tor(&dir));
+        assert_eq!(command(&dir, "https://volo.invalid/tor/off"), "tor off");
+        command(&dir, "https://volo.invalid/compact/on");
+        assert!(!super::uses_tor(&dir), "changing another setting must keep it");
+    }
+
+    #[test]
+    fn setup_is_shown_once_to_new_users_only() {
+        let dir = profile("setup");
+        assert!(super::needs_setup(&dir));
+        super::save_tabs(&dir, "[]");
+        command(&dir, "https://volo.invalid/engine/1");
+        command(&dir, "https://volo.invalid/tor/off");
+        assert!(super::needs_setup(&dir), "choosing things must not end setup");
+        assert_eq!(command(&dir, "https://volo.invalid/setup-done"), "done");
+        command(&dir, "https://volo.invalid/compact/on");
+        assert!(!super::needs_setup(&dir));
+
+        let old = profile("setup-old");
+        super::save_tabs(&old, "[]");
+        assert!(!super::needs_setup(&old));
+    }
+
+    #[test]
+    fn the_tour_leads_new_users_to_setup_and_others_back() {
+        let dir = profile("tour");
+        assert!(super::needs_setup(&dir));
+        assert_eq!(command(&dir, "https://volo.invalid/tour-done"), "settings");
+        command(&dir, "https://volo.invalid/setup-done");
+        assert_eq!(command(&dir, "https://volo.invalid/tour-done"), "done");
+        assert_eq!(command(&dir, "https://volo.invalid/tour"), "tour");
+        assert!(super::write_tour(&dir).unwrap().ends_with("tour.html"));
+    }
+
+    #[test]
+    fn links_for_other_apps_are_told_apart_from_pages() {
+        for link in ["tel:+911234567890", "mailto:a@b.c", "geo:0,0?q=pune", "sms:123",
+            "intent://maps.google.com/#Intent;scheme=https;end", "market://details?id=a", "whatsapp://send"] {
+            assert!(super::for_another_app(link), "{link}");
+        }
+        for page in ["https://example.com/", "http://a.b", "file:///x", "about:blank", "data:text/html,a",
+            "blob:https://a.b/1", "moz-extension://x/y", "not a link"] {
+            assert!(!super::for_another_app(page), "{page}");
+        }
+    }
+
+    #[test]
     fn typed_text_becomes_a_load() {
         let dir = profile("go");
         assert_eq!(command(&dir, "https://volo.invalid/go?q=example.com"), "load https://example.com/");
@@ -363,8 +483,8 @@ mod tests {
     fn only_the_toolbar_host_and_web_targets_are_obeyed() {
         let dir = profile("deny");
         assert_eq!(command(&dir, "https://example.com/back"), "");
-        assert_eq!(command(&dir, "https://volo.invalid/go?q=file%3A%2F%2F%2Fetc%2Fhosts"), "");
-        assert_eq!(command(&dir, "https://volo.invalid/go?q=%20"), "");
+        assert_eq!(command(&dir, "https://volo.invalid/go?q=file%3A%2F%2F%2Fetc%2Fhosts"), "typing off");
+        assert_eq!(command(&dir, "https://volo.invalid/go?q=%20"), "typing off");
         assert_eq!(command(&dir, "https://volo.invalid/close/x"), "");
     }
 
@@ -399,6 +519,9 @@ mod tests {
         assert_eq!(command(&dir, "https://volo.invalid/hide/off"), "hide off");
         command(&dir, "https://volo.invalid/engine/1");
         assert!(!hides_lookups(&dir), "changing another setting must keep it");
+        write_private(&dir).unwrap();
+        assert!(std::fs::read_to_string(dir.join("private.html")).unwrap().contains("Sent through Tor"));
+        command(&dir, "https://volo.invalid/tor/off");
         write_private(&dir).unwrap();
         let page = std::fs::read_to_string(dir.join("private.html")).unwrap();
         assert!(page.contains("Turned off") && !page.contains("<!--NOTE-->"));
